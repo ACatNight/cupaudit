@@ -1,0 +1,26 @@
+{
+  "name": "cupaudit",
+  "version": "1.0.0",
+  "description": "Zero-dependency AI test-tampering & silent-bug guard for JS/TS (Vitest/Jest) and Python (pytest), with Claude Code Hook & GitHub Actions scaffolding.",
+  "type": "module",
+  "bin": {
+    "cupaudit": "./bin/cupaudit.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/cupaudit.test.mjs"
+  },
+  "keywords": [
+    "testing",
+    "ai",
+    "git-hook",
+    "claude-code",
+    "vitest",
+    "jest",
+    "pytest",
+    "cli"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
