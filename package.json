@@ -4,8 +4,12 @@
   "description": "Zero-dependency AI test-tampering & silent-bug guard for JS/TS (Vitest/Jest) and Python (pytest), with Claude Code Hook & GitHub Actions scaffolding.",
   "type": "module",
   "bin": {
-    "cupaudit": "./bin/cupaudit.mjs"
+    "cupaudit": "bin/cupaudit.mjs"
   },
+  "files": [
+    "bin",
+    "src"
+  ],
   "scripts": {
     "test": "node --test test/cupaudit.test.mjs"
   },
