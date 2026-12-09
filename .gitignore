@@ -9,3 +9,7 @@ npm-debug.log*
 *.log
 .env
 .env.*
+
+# Override global gitignore that ignores bin/
+!bin/
+!bin/cupaudit.mjs
