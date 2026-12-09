@@ -153,3 +153,10 @@ npm test
 ```
 
 Released under the [MIT License](./LICENSE).
+
+## Publishing a release
+
+1. Run `npm test` and confirm all tests pass.
+2. Review `git status`, stage the release changes with `git add .`, and commit them with a descriptive Conventional Commit message.
+3. From a clean working tree, run one version command. Use `npm version patch` for fixes, `npm version minor` for new features or rules, or `npm version major` for breaking changes. This updates the package version, commits it, and creates a Git tag. Each npm release requires a new version number.
+4. Run `git push --follow-tags`. Once CI passes for the release commit, run `npm publish` from that commit. The package's `publishConfig` selects public access and the official npm registry.
