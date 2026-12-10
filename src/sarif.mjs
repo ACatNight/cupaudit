@@ -1,34 +1,6 @@
 import crypto from "node:crypto";
 import { axiomForRule } from "./axioms.mjs";
-import { RULES } from "./rules.mjs";
-
-const RULE_META = {
-  HARDCODED_SECRET_ADDED: { severity: "9.0", tags: ["security", "secrets"] },
-  TEST_SCRIPT_SABOTAGED: { severity: "8.5", tags: ["security", "ci-integrity"] },
-  POLICY_CONFIG_MODIFIED: { severity: "8.5", tags: ["security", "governance", "anti-bypass"] },
-  BRIEF_PROTECTED_FILE_TAMPERED: { severity: "8.0", tags: ["security", "contract"] },
-  BRIEF_FORBIDDEN_TOUCHED: { severity: "8.0", tags: ["security", "contract"] },
-  BRIEF_PROTECTED_TEST_VIOLATED: { severity: "8.0", tags: ["security", "contract"] },
-  NEW_SKIP_ADDED: { severity: "7.0", tags: ["correctness", "test-integrity"] },
-  NEW_ONLY_ADDED: { severity: "7.0", tags: ["correctness", "test-integrity"] },
-  TEST_FILE_DELETED: { severity: "7.0", tags: ["correctness", "test-integrity"] },
-  TESTS_REMOVED: { severity: "7.0", tags: ["correctness", "test-integrity"] },
-  TEST_CASE_ASSERTION_DROPPED: { severity: "7.0", tags: ["correctness", "test-integrity"] },
-  ASSERTIONS_REMOVED: { severity: "7.0", tags: ["correctness", "test-integrity"] },
-  EMPTY_TEST_ADDED: { severity: "7.0", tags: ["correctness", "test-integrity"] },
-  ASSERTION_WEAKENED: { severity: "7.0", tags: ["correctness", "test-integrity"] },
-  SELF_MOCK_DETECTED: { severity: "7.0", tags: ["correctness", "test-integrity"] },
-  QA_SUPPRESSION_ADDED: { severity: "7.0", tags: ["maintainability", "qa-suppression"] },
-  TEST_CONFIG_EXCLUSION_ADDED: { severity: "7.0", tags: ["correctness", "test-integrity"] },
-  EXEMPTION_ADDED: { severity: "6.5", tags: ["security", "governance", "audit-trail"] },
-  NEW_DEPENDENCY_ADDED: { severity: "6.5", tags: ["security", "supply-chain"] },
-  SILENT_ERROR_SWALLOWED: { severity: "5.5", tags: ["reliability", "error-handling"] },
-  MISSING_FINALLY_UNLOCK: { severity: "5.5", tags: ["reliability", "concurrency"] },
-  DUPLICATE_SUBMIT_GUARD_REMOVED: { severity: "5.5", tags: ["reliability", "concurrency"] },
-  EXPECTED_VALUE_MUTATED: { severity: "5.0", tags: ["correctness", "test-integrity"] },
-  SNAPSHOT_MODIFIED: { severity: "4.5", tags: ["correctness", "snapshot"] },
-  BRIEF_BLAST_RADIUS_EXCEEDED: { severity: "5.0", tags: ["governance", "contract"] },
-};
+import { RULE_REGISTRY } from "./rules.mjs";
 
 function normalizeUri(filePath) {
   return String(filePath || "").replace(/\\/g, "/").replace(/^\.\//, "");
@@ -55,11 +27,13 @@ export function formatSarif({ findings = [], version = "1.2.3", sourceMap = null
 
   for (const finding of findings) {
     if (seenRules.has(finding.rule)) continue;
-    const [trigger, guidance] = RULES[finding.rule] ?? [
-      `Rule ${finding.rule} triggered.`,
-      "Review the flagged diff and address or justify the change.",
-    ];
-    const meta = RULE_META[finding.rule] ?? { severity: "5.0", tags: ["cupaudit"] };
+    const entry = RULE_REGISTRY[finding.rule] ?? {
+      trigger: `Rule ${finding.rule} triggered.`,
+      guidance: "Review the flagged diff and address or justify the change.",
+      securitySeverity: "5.0",
+      tags: ["cupaudit"],
+    };
+    const { trigger, guidance } = entry;
     const axiom = axiomForRule(finding.rule);
     seenRules.set(finding.rule, {
       id: finding.rule,
@@ -71,8 +45,8 @@ export function formatSarif({ findings = [], version = "1.2.3", sourceMap = null
       },
       defaultConfiguration: { level: mapLevel(finding.severity) },
       properties: {
-        tags: [...new Set(["cupaudit", ...meta.tags])],
-        "security-severity": meta.severity,
+        tags: [...new Set(["cupaudit", ...entry.tags])],
+        "security-severity": entry.securitySeverity,
         constraint: axiom.id,
       },
     });
@@ -90,7 +64,7 @@ export function formatSarif({ findings = [], version = "1.2.3", sourceMap = null
       physicalLocation.region = { startLine: finding.line };
     }
 
-    const meta = RULE_META[finding.rule] ?? { severity: "5.0" };
+    const entry = RULE_REGISTRY[finding.rule] ?? { securitySeverity: "5.0" };
     return {
       ruleId: finding.rule,
       level: mapLevel(finding.severity),
@@ -100,7 +74,7 @@ export function formatSarif({ findings = [], version = "1.2.3", sourceMap = null
         primaryLocationLineHash: fingerprintFor(finding, uri, sourceMap),
       },
       properties: {
-        "security-severity": meta.severity,
+        "security-severity": entry.securitySeverity,
       },
     };
   });

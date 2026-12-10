@@ -1,0 +1,258 @@
+import { repositoryRoot } from "../git.mjs";
+import { RULES } from "../rules.mjs";
+import { AXIOMS, axiomForRule } from "../axioms.mjs";
+import { runInit, runUninstall } from "../init.mjs";
+import { doctor } from "../doctor.mjs";
+import { theme } from "../theme.mjs";
+import { formatSarif } from "../sarif.mjs";
+import {
+  scanRepositoryExemptions,
+  verifyExemptionLedger,
+  writeExemptionLedger,
+} from "../governance.mjs";
+import {
+  approveProtectedFile,
+  clearBrief,
+  runInteractiveBrief,
+  saveBrief,
+} from "../brief.mjs";
+import { PKG_VERSION } from "./args.mjs";
+
+const { YELLOW, GREEN, CYAN, DIM, BOLD, RESET, ok } = theme(process.stdout);
+
+function location(finding) {
+  return finding.line ? finding.filePath + ":" + finding.line : finding.filePath;
+}
+
+function printAdvisory(findings, warnOnly) {
+  const lines = findings.map((f) =>
+    "  [WARN] " + location(f) + " (" + f.rule + "): " + f.message
+  );
+  const context = ["cupaudit advisory" + (warnOnly ? " (--warn-only)" : ""), ...lines].join("\n");
+  const hookEventName = process.env.CUPAUDIT_HOOK_EVENT;
+  if (hookEventName === "Stop" && (process.env.CUPAUDIT_HOOK_AGENT === "codex" || process.env.CUPAUDIT_STOP_ACTIVE === "1")) {
+    console.log(JSON.stringify({ systemMessage: context }));
+    return;
+  }
+  console.log(JSON.stringify({
+    hookSpecificOutput: { hookEventName, additionalContext: context },
+  }));
+}
+
+export function runExplainCommand(ruleId) {
+  if (!Object.hasOwn(RULES, ruleId)) {
+    console.error("Usage: cupaudit --explain RULE_ID");
+    console.error("Available rules: " + Object.keys(RULES).join(", "));
+    return 1;
+  }
+  const [trigger, guidance] = RULES[ruleId];
+  const axiom = axiomForRule(ruleId);
+  console.log(
+    [
+      ruleId,
+      trigger,
+      guidance,
+      `Constraint [${axiom.id}]: ${axiom.title} — ${axiom.constraint}`,
+      `Rationale: ${axiom.rationale}`,
+    ].join("\n")
+  );
+  return 0;
+}
+
+export function runAxiomsCommand(opts) {
+  if (opts.json) {
+    console.log(JSON.stringify({ version: PKG_VERSION, count: AXIOMS.length, axioms: AXIOMS }, null, 2));
+    return;
+  }
+  console.log(`\n${BOLD}${CYAN}cupaudit Engineering Constraints (${AXIOMS.length})${RESET}\n`);
+  for (const axiom of AXIOMS) {
+    console.log(`${BOLD}[${axiom.id}]${RESET} ${axiom.title}`);
+    console.log(`  Constraint: ${axiom.constraint}`);
+    console.log(`  Rationale:  ${axiom.rationale}`);
+    if (axiom.rules.length > 0) {
+      console.log(`  Rules:      ${DIM}${axiom.rules.join(", ")}${RESET}`);
+    }
+    console.log("");
+  }
+}
+
+export function runExemptionsCommand(opts) {
+  const cwd = repositoryRoot(process.cwd(), { required: true });
+  if (opts.verifyLedger) {
+    const result = verifyExemptionLedger(cwd);
+    if (opts.json) {
+      console.log(JSON.stringify(result, null, 2));
+    } else if (result.valid) {
+      console.log(`${GREEN}${ok} Exemption ledger verified${RESET} ${DIM}(${result.entries} entry/entries, head ${result.headHash.slice(0, 12)})${RESET}`);
+    } else {
+      console.error(`cupaudit: exemption ledger verification failed: ${result.error}`);
+    }
+    return result.valid ? 0 : 1;
+  }
+
+  const exemptions = scanRepositoryExemptions(cwd, { includeBlame: opts.blame });
+  const ledgerResult = opts.writeLedger ? writeExemptionLedger(cwd, exemptions) : null;
+
+  if (opts.json) {
+    console.log(JSON.stringify({ count: exemptions.length, exemptions, ...(ledgerResult ? { ledger: ledgerResult } : {}) }, null, 2));
+  } else if (exemptions.length === 0) {
+    console.log(`${GREEN}${ok} No inline exemptions found in tracked files.${RESET}`);
+    if (ledgerResult) {
+      console.log(`${DIM}Ledger updated: ${ledgerResult.ledgerPath} (${ledgerResult.total} total entries)${RESET}`);
+    }
+  } else {
+    console.log(`${BOLD}Inline exemptions (${exemptions.length}):${RESET}`);
+    for (const item of exemptions) {
+      const scope = item.rule !== "*" ? ` [${item.rule}]` : "";
+      const blame = item.author ? ` ${DIM}(${item.author}, ${item.commit}, ${item.date})${RESET}` : "";
+      const reason = item.reason ? item.reason : "(no reason provided)";
+      console.log(`  ${CYAN}${item.filePath}:${item.line}${RESET} ${item.kind}${scope} — ${reason}${blame}`);
+    }
+    if (ledgerResult) {
+      console.log(`\n${GREEN}${ok} Appended ${ledgerResult.written} record(s) to ${ledgerResult.ledgerPath} (${ledgerResult.total} total).${RESET}`);
+    }
+  }
+}
+
+export async function runBriefCommand(opts) {
+  const cwd = repositoryRoot();
+  if (opts.briefApprove) {
+    if (opts.briefClear || opts.mode === "base") throw new Error("Use --approve alone or with --staged");
+    console.log("Approved protected test: " + approveProtectedFile(cwd, opts.briefApprove, opts.mode));
+    return;
+  }
+  if (opts.briefClear) {
+    const removed = clearBrief(cwd);
+    console.log(
+      removed
+        ? `${GREEN}${ok} Active 3-Minute Brief cleared.${RESET}`
+        : `${DIM}No active 3-Minute Brief found.${RESET}`
+    );
+    return 0;
+  }
+
+  const result = !opts.briefHasFlags && process.stdin.isTTY
+    ? await runInteractiveBrief({ cwd, initialTask: opts.briefTask })
+    : saveBrief({
+        cwd,
+        task: opts.briefTask || "Untitled task",
+        stateOwnership: opts.briefState || undefined,
+        failurePath: opts.briefFailure || undefined,
+        protectedTests: opts.briefProtect,
+        forbiddenChanges: opts.briefForbid,
+        maxFiles: opts.briefMaxFiles,
+      });
+
+  console.log(`\n${GREEN}${BOLD}${ok} 3-Minute Boundary Brief saved!${RESET}`);
+  for (const rel of result.files) {
+    console.log(`  ${CYAN}+${RESET} ${rel}`);
+  }
+  console.log(`\n${BOLD}Paste this prompt into Claude Code / OpenAI Codex:${RESET}\n`);
+  console.log(`${DIM}────────────────────────────────────────────────────────${RESET}`);
+  console.log(result.prompt);
+  console.log(`${DIM}────────────────────────────────────────────────────────${RESET}\n`);
+  return 0;
+}
+
+export function runDoctorCommand(opts) {
+  const report = doctor(process.cwd());
+  console.log(
+    opts.json
+      ? JSON.stringify(report, null, 2)
+      : report.map(({ name, detail }) => name + ": " + detail).join("\n")
+  );
+}
+
+export function runInitCommand(opts) {
+  const uninstall = opts.command === "uninstall";
+  const changed = (uninstall ? runUninstall : runInit)({
+    cwd: repositoryRoot(),
+    claude: opts.initClaude,
+    codex: opts.initCodex,
+    github: opts.initGithub,
+    cursor: opts.initCursor,
+    gitHook: opts.initGitHook,
+  });
+  console.log(`\n${GREEN}${BOLD}${ok} ${uninstall ? "cupaudit integrations removed." : "cupaudit initialized!"}${RESET}\n`);
+  for (const rel of changed) {
+    console.log("  " + rel);
+  }
+  if (opts.initCodex && !uninstall) {
+    console.log(
+      `\n${YELLOW}Note for OpenAI Codex:${RESET} Run ${BOLD}/hooks${RESET} in Codex CLI (or Settings > Hooks in the desktop app) once to trust ${CYAN}.codex/hooks.json${RESET}.`
+    );
+  }
+  return 0;
+}
+
+export function printCheckOutput({
+  opts,
+  config,
+  activeBrief,
+  testFiles,
+  sourceFiles,
+  dedupedEntries,
+  allFindings,
+  errors,
+  warnings,
+  ignores,
+  blocking,
+}) {
+  if (opts.sarif) {
+    const sourceMap = new Map(dedupedEntries.map((entry) => [entry.filePath, entry.afterSource || ""]));
+    console.log(JSON.stringify(formatSarif({ findings: allFindings, version: PKG_VERSION, sourceMap }), null, 2));
+  } else if (opts.json) {
+    console.log(
+      JSON.stringify(
+        {
+          activeBrief: activeBrief ? activeBrief.task : null,
+          checkedTestFiles: testFiles.length,
+          checkedSourceFiles: sourceFiles.length,
+          warnOnly: Boolean(opts.warnOnly),
+          errors: errors.length,
+          warnings: warnings.length,
+          findings: allFindings,
+          ignores,
+        },
+        null,
+        2
+      )
+    );
+  } else if (allFindings.length === 0) {
+    if (!opts.hookMode) {
+      const briefTag = activeBrief ? ` | 3-Minute Brief "${activeBrief.task}" honored` : "";
+      console.log(
+        `${GREEN}${ok} cupaudit passed${RESET} ${DIM}(${testFiles.length} test file(s), ${sourceFiles.length} source/manifest file(s) scanned${briefTag})${RESET}`
+      );
+    }
+  } else if (opts.hookMode && !blocking) {
+    if (opts.warnOnly || config.hookWarnings) printAdvisory(allFindings, opts.warnOnly);
+  } else {
+    const stderr = opts.hookMode && blocking;
+    const out = stderr ? console.error : console.log;
+    const { RED, YELLOW: YEL, DIM: D, BOLD: B, RESET: R } = theme(stderr ? process.stderr : process.stdout, opts.hookMode);
+    out(`\n${B}${RED}[!] cupaudit: Silent test or code regression detected!${R}`);
+    out(`${D}Scanned ${testFiles.length} test file(s) & ${sourceFiles.length} source/manifest file(s) in '${opts.mode}' mode:${R}\n`);
+
+    for (const f of allFindings) {
+      const badge = f.severity === "error" && !opts.warnOnly ? `${RED}[BLOCK]${R}` : `${YEL}[WARN]${R}`;
+      out(`  ${badge} ${B}${location(f)}${R} ${D}(${f.rule})${R}`);
+      out(`          ${f.message}`);
+    }
+
+    if (activeBrief) {
+      out(
+        `\n${YEL}Active 3-Minute Brief ("${activeBrief.task}"):${R}\n  • State: ${activeBrief.boundaries.stateOwnership}\n  • Failure: ${activeBrief.boundaries.failurePath}`
+      );
+    }
+
+    out(
+      `\n${D}Intentional change? Add '// allow-test-change: <reason>' (JS/TS) or '# allow-test-change: <reason>' (Python).${R}\n`
+    );
+  }
+
+  if (!opts.json && !opts.sarif && !opts.hookMode && ignores.length > 0) {
+    const suppressed = ignores.reduce((total, ignore) => total + ignore.hits, 0);
+    console.log("Scoped ignores: " + ignores.length + " directive(s), " + suppressed + " finding(s) suppressed. Use --json for reasons.");
+  }
+}

@@ -11,18 +11,18 @@
 
 <p>
   <a href="https://www.npmjs.com/package/cupaudit"><img src="https://img.shields.io/npm/v/cupaudit?style=for-the-badge&logo=npm&logoColor=white&color=D4955E" alt="npm version" /></a>
-  <a href="https://www.npmjs.com/package/cupaudit"><img src="https://img.shields.io/npm/dw/cupaudit?style=for-the-badge&logo=npm&logoColor=white&color=222222" alt="npm downloads" /></a>
+  <a href="https://www.npmjs.com/package/cupaudit"><img src="https://img.shields.io/npm/dw/cupaudit?style=for-the-badge&logo=npm&logoColor=white&color=222222" alt="npm weekly downloads" /></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D18-339933?style=for-the-badge&logo=node.js&logoColor=white" alt="Node.js >= 18" /></a>
-  <a href="#-why-cupaudit"><img src="https://img.shields.io/badge/dependencies-0-38BDF8?style=for-the-badge&logo=checkmarx&logoColor=white" alt="Zero Dependencies" /></a>
+  <a href="#why-cupaudit"><img src="https://img.shields.io/badge/dependencies-0-38BDF8?style=for-the-badge&logo=checkmarx&logoColor=white" alt="Zero Dependencies" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-34D399?style=for-the-badge&logo=open-source-initiative&logoColor=white" alt="MIT License" /></a>
 </p>
 
 <p>
-  <a href="#-quick-start"><b>⚡ Quick Start</b></a> &nbsp;·&nbsp;
-  <a href="#-what-it-catches"><b>🛡️ What It Catches</b></a> &nbsp;·&nbsp;
-  <a href="#-cli-options"><b>⚙️ CLI Options</b></a> &nbsp;·&nbsp;
-  <a href="https://github.com/ACatNight/cupaudit/blob/main/docs/enterprise-governance.md"><b>🏢 SARIF & Governance</b></a> &nbsp;·&nbsp;
-  <a href="#-documentation"><b>📚 Docs</b></a>
+  <a href="#quick-start"><b>Quick Start</b></a> &nbsp;·&nbsp;
+  <a href="#what-it-catches"><b>What It Catches</b></a> &nbsp;·&nbsp;
+  <a href="#cli-options"><b>CLI Options</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/ACatNight/cupaudit/blob/main/docs/enterprise-governance.md"><b>SARIF & Governance</b></a> &nbsp;·&nbsp;
+  <a href="#documentation"><b>Docs</b></a>
 </p>
 
 <br />
@@ -33,35 +33,35 @@
 
 ---
 
-## ✨ Why `cupaudit`?
+## Why `cupaudit`?
 
 Traditional linters only inspect a single file snapshot. **`cupaudit`** audits your **Git diff before and after changes** — flagging *only* newly introduced regressions with zero legacy noise across local edits, **Claude Code**, **OpenAI Codex CLI**, **Cursor**, Git `pre-commit`, and Pull Requests (with native **OASIS SARIF 2.1.0** output for GitHub Code Scanning).
 
 <table>
   <tr>
     <td width="50%">
-      <h4>🎯 Diff-Only Precision</h4>
+      <h4>Diff-Only Precision</h4>
       Compares <code>before</code> vs <code>after</code> in Git so existing tech debt never creates noise.
     </td>
     <td width="50%">
-      <h4>🧪 Test Integrity Guard</h4>
+      <h4>Test Integrity Guard</h4>
       Catches <code>.skip</code>, dropped per-test assertions, empty tests, and self-mocking tests across JS/TS, Python, Go, Rust, and Java/Kotlin.
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <h4>🛡️ Source, Secret & Governance Shield</h4>
-      Flags new <code>@ts-ignore</code> / <code>as any</code> / <code># noqa</code>, hardcoded secrets, empty <code>catch {}</code>, hallucinated packages, and unauthorized policy/hook edits.
+      <h4>Source, Secret &amp; Governance Shield</h4>
+      Flags new <code>@ts-ignore</code> / <code>as any</code> / <code># noqa</code>, hardcoded secrets, empty <code>catch {}</code>, hallucinated packages, and unauthorized policy or hook edits.
     </td>
     <td width="50%">
-      <h4>🤖 1-Command Hooks + SARIF 2.1.0</h4>
+      <h4>1-Command Hooks + SARIF 2.1.0</h4>
       Scaffolds <b>Claude Code</b>, <b>OpenAI Codex</b>, and <b>GitHub Actions</b> in one command, and emits <b>SARIF 2.1.0</b> for GitHub Security Tab. Pure Node 18+ ESM, ~150 ms, zero deps.
     </td>
   </tr>
 </table>
 
 ```text
-🚨 cupaudit: Silent test or code regression detected!
+[!] cupaudit: Silent test or code regression detected!
 Working diff: 2 test files, 2 source/manifest files.
 
   [BLOCK] src/order.test.ts (TEST_CASE_ASSERTION_DROPPED)
@@ -80,7 +80,7 @@ Working diff: 2 test files, 2 source/manifest files.
 
 ---
 
-## ⚡ Quick Start
+## Quick Start
 
 Requires **Node.js 18+** and **Git**. Zero third-party dependencies.
 
@@ -97,21 +97,21 @@ npx cupaudit init
 
 ---
 
-## 🛡️ What It Catches
+## What It Catches
 
 | Layer | Severity | Examples |
 | --- | :---: | --- |
-| 🧪 **Test Regressions** | <code>🚫&nbsp;BLOCK</code> | New `.skip` / `.only` / `xit`, dropped per-test assertions, empty test bodies, self-mocking (`vi.mock` / `jest.mock` / `@patch` on module under test) |
-| 🧹 **QA Suppressions** | <code>🚫&nbsp;BLOCK</code> | Newly added `@ts-ignore`, `as any`, `eslint-disable`, `# noqa`, `# type: ignore`, `#[allow(warnings)]` |
-| 🔐 **Secrets & Shell Safety** | <code>🚫&nbsp;BLOCK</code> | Hardcoded API keys/tokens, `git commit --no-verify`, destructive shell commands |
-| 🏛️ **Governance & Anti-Bypass** | <code>🚫&nbsp;BLOCK</code> | Unauthorized edits to `.cupauditrc`, agent hooks, or CI workflows (`--audit-governance`), plus newly added inline exemptions (`--strict-governance`) |
-| ⚠️ **Silent Code Smells** | <code>⚠️&nbsp;WARN</code> | Empty `catch {}` blocks swallowing errors, missing `finally` lock cleanup, newly added packages (slopsquatting check) |
+| **Test Regressions** | `BLOCK` | New `.skip` / `.only` / `xit`, dropped per-test assertions, empty test bodies, self-mocking (`vi.mock` / `jest.mock` / `@patch` on module under test) |
+| **QA Suppressions** | `BLOCK` | Newly added `@ts-ignore`, `as any`, `eslint-disable`, `# noqa`, `# type: ignore`, `#[allow(warnings)]` |
+| **Secrets & Shell Safety** | `BLOCK` | Hardcoded API keys/tokens, `git commit --no-verify`, destructive shell commands |
+| **Governance & Anti-Bypass** | `BLOCK` | Unauthorized edits to `.cupauditrc`, agent hooks, or CI workflows (`--audit-governance`), plus newly added inline exemptions (`--strict-governance`) |
+| **Silent Code Smells** | `WARN` | Empty `catch {}` blocks swallowing errors, missing `finally` lock cleanup, newly added packages (slopsquatting check) |
 
 > Need to make an intentional test change? See [Scoped Ignores & Exemptions](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#intentional-test-changes) and [Enterprise Governance & SARIF](https://github.com/ACatNight/cupaudit/blob/main/docs/enterprise-governance.md).
 
 ---
 
-## ⚙️ CLI Options
+## CLI Options
 
 | Command / Flag | What It Does |
 | --- | --- |
@@ -129,20 +129,20 @@ npx cupaudit init
 
 ---
 
-## 📚 Documentation
+## Documentation
 
-- 🏢 [Enterprise Governance & SARIF 2.1.0 Integration](https://github.com/ACatNight/cupaudit/blob/main/docs/enterprise-governance.md)
-- 🧭 [Engineering Constraints (`cupaudit axioms`)](https://github.com/ACatNight/cupaudit/blob/main/docs/CONSTRAINTS.md)
-- ⚙️ [Rule configuration & exit codes](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#rule-configuration)
-- ☕ [The 3-Minute Rule (`cupaudit brief` & protected tests)](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#the-3-minute-rule-cupaudit-brief)
-- 🛡️ [Full detection rules reference](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#detection-rules)
-- 🤖 [Claude Code & OpenAI Codex hooks](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#ai-agent-integration-claude-code--openai-codex)
-- 🔄 [GitHub Actions CI integration](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#github-actions)
-- ✅ [Scoped ignores & exemptions](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#intentional-test-changes)
-- 📦 [Publishing a release](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#publishing-a-release)
+- [Enterprise Governance & SARIF 2.1.0 Integration](https://github.com/ACatNight/cupaudit/blob/main/docs/enterprise-governance.md)
+- [Engineering Constraints (`cupaudit axioms`)](https://github.com/ACatNight/cupaudit/blob/main/docs/CONSTRAINTS.md)
+- [Rule configuration & exit codes](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#rule-configuration)
+- [The 3-Minute Rule (`cupaudit brief` & protected tests)](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#the-3-minute-rule-cupaudit-brief)
+- [Full detection rules reference](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#detection-rules)
+- [Claude Code & OpenAI Codex hooks](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#ai-agent-integration-claude-code--openai-codex)
+- [GitHub Actions CI integration](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#github-actions)
+- [Scoped ignores & exemptions](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#intentional-test-changes)
+- [Publishing a release](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#publishing-a-release)
 
 <details>
-<summary><b>🛠️ Contributing / Developing <code>cupaudit</code> from this checkout</b></summary>
+<summary><b>Contributing / Developing <code>cupaudit</code> from this checkout</b></summary>
 
 <br />
 
@@ -165,7 +165,5 @@ Both tools automatically audit this checkout after edits and at the end of each 
 Rolling out `cupaudit` across a team or need custom SARIF / governance rules? Reach out at **[acatnight@gmail.com](mailto:acatnight@gmail.com)**.
 
 **MIT © CatNight A / Mournic**
-
-*If `cupaudit` caught a silent regression before it hit prod, consider dropping a ⭐!*
 
 </div>

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { runGit } from "./git.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { findNewlyAddedLines } from "./line-diff.mjs";
@@ -111,14 +111,6 @@ export function evaluateGovernanceGuards({
   }
 
   return { policyFindings, exemptionFindings };
-}
-
-function runGit(args, cwd) {
-  return execFileSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
 }
 
 function blameLine(cwd, filePath, line) {

@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { hasRustTests } from "./adapters/rust.mjs";
 
 const TEST_OR_SNAP_PATTERN =
   /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:test|spec)\.[cm]?[jt]sx?$|\.snap$|(?:^|\/)__tests__\/.*\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.py$|_test\.go$|(?:^|\/)tests\/.*\.rs$|_test\.rs$|(?:Test|Tests|Spec)\.(?:java|kt)$|(?:^|\/)src\/test\/.*\.(?:java|kt)$)/i;
@@ -13,17 +12,27 @@ const SOURCE_OR_MANIFEST_PATTERN =
 
 const MAX_UNTRACKED_BYTES = 1024 * 1024; // 1 MB safety cap
 
-function runGit(args, cwd, { missing = false } = {}) {
+export function runGit(args, cwd, { missing = false, encoding = "utf8", timeout } = {}) {
   try {
-    return execFileSync("git", args, {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const opts = { cwd, stdio: ["ignore", "pipe", "pipe"] };
+    if (encoding !== null) opts.encoding = encoding;
+    if (timeout) opts.timeout = timeout;
+    return execFileSync("git", args, opts);
   } catch (error) {
-    if (missing && error.status === 1) return "";
-    const detail = error.stderr?.trim() || error.message;
-    throw new Error("Git " + args[0] + " failed: " + detail);
+    if (missing && error.status === 1) return encoding === null ? Buffer.alloc(0) : "";
+    const stderr = Buffer.isBuffer(error.stderr) ? error.stderr.toString("utf8") : error.stderr;
+    const detail = stderr?.trim() || error.message;
+    const wrapped = new Error("Git " + args[0] + " failed: " + detail);
+    wrapped.status = error.status;
+    throw wrapped;
+  }
+}
+
+export function tryRunGit(args, cwd, { timeout } = {}) {
+  try {
+    return runGit(args, cwd, { timeout }).trim();
+  } catch {
+    return "";
   }
 }
 
@@ -50,6 +59,7 @@ export function collectChangedFiles({
   mode = "working",
   base = "main",
   includeSource = false,
+  hasInlineTests = () => false,
 } = {}) {
   const head = runGit(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd, {
     missing: mode !== "base",
@@ -69,10 +79,9 @@ export function collectChangedFiles({
   const seenPaths = new Set();
 
   const classify = (entry, isTest, isSource) => {
-    const inlineRust = /\.rs$/i.test(entry.filePath) &&
-      (hasRustTests(entry.beforeSource) || hasRustTests(entry.afterSource));
-    if (isTest || inlineRust) {
-      testFiles.push(inlineRust && !isTest && entry.status === "D" ? { ...entry, status: "M" } : entry);
+    const inlineTest = hasInlineTests(entry.filePath, entry.beforeSource, entry.afterSource);
+    if (isTest || inlineTest) {
+      testFiles.push(inlineTest && !isTest && entry.status === "D" ? { ...entry, status: "M" } : entry);
     }
     if (isSource) sourceFiles.push(entry);
   };

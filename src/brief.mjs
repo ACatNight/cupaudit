@@ -7,10 +7,9 @@
  */
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 import readline from "node:readline";
-import { isTestOrSnapFile } from "./git.mjs";
+import { isTestOrSnapFile, runGit } from "./git.mjs";
 
 const BRIEF_DIR = ".cupaudit";
 const BRIEF_JSON = "brief.json";
@@ -64,9 +63,7 @@ function fileHash(cwd, rel, mode = "working") {
     data = fs.readFileSync(file);
   } else {
     try {
-      data = execFileSync("git", ["show", (mode === "staged" ? ":" : "HEAD:") + rel], {
-        cwd, stdio: ["ignore", "pipe", "ignore"],
-      });
+      data = runGit(["show", (mode === "staged" ? ":" : "HEAD:") + rel], cwd, { encoding: null });
     } catch (error) {
       if (error.status === 128) return null;
       throw error;
