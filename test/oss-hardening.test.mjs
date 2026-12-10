@@ -230,4 +230,43 @@ def test_new():
     });
     assert.equal(pyFindings.length, 0);
   });
+
+  it("recognizes Rust assert_cmd .assert() and Spring MockMvc .andExpect() / WebTestClient .expect()", () => {
+    const rustFindings = evaluateFileChange({
+      filePath: "tests/integration_tests.rs",
+      status: "M",
+      beforeSource: `#[test]
+fn old_cli() { assert_eq!(1, 1); }
+`,
+      afterSource: `#[test]
+fn old_cli() { assert_eq!(1, 1); }
+#[test]
+fn bat_cli() {
+    bat().args(["--color=never"]).assert().code(1);
+}
+`,
+    });
+    assert.equal(rustFindings.length, 0);
+
+    const springFindings = evaluateFileChange({
+      filePath: "src/test/java/OwnerControllerTests.java",
+      status: "M",
+      beforeSource: `class OwnerControllerTests {
+  @Test void ok() { assertEquals(1, 1); }
+}
+`,
+      afterSource: `class OwnerControllerTests {
+  @Test void ok() { assertEquals(1, 1); }
+  @Test void validatesCity() throws Exception {
+    mockMvc.perform(post("/owners/new")).andExpect(status().isOk());
+  }
+  @Test void webClientCheck() {
+    webTestClient.get().uri("/api").exchange().expectStatus().isOk();
+    client.get().expect(res -> {});
+  }
+}
+`,
+    });
+    assert.equal(springFindings.length, 0);
+  });
 });

@@ -9,7 +9,7 @@ export function hasRustTests(source) {
 export function extractRustSnapshot(source) {
   return snapshot(source, "rust", {
     tests: TEST,
-    assertions: /\b(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*[(\[{]/g,
+    assertions: /(?:\b(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*[(\[{]|\.\s*assert\s*\(\s*\))/g,
     headerAssertions: /#\[\s*should_panic(?:\s*\([^)]*\))?\s*\]/g,
     skips: /#\[\s*ignore(?:\s*=\s*[^\]]*)?\s*\]/g,
     suppressions: (code) => [...code.matchAll(/#!?\[\s*allow\s*\(\s*(?:warnings|dead_code|unused\w*|clippy::all)\b/g)].length,

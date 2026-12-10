@@ -22,4 +22,6 @@ export const RULES = {
   TEST_CONFIG_EXCLUSION_ADDED: ["New test exclusion.", "Check whether the excluded tests should run."],
   BRIEF_FORBIDDEN_TOUCHED: ["Changed path forbidden by the Brief.", "Restore it or have the owner update the Brief."],
   BRIEF_PROTECTED_TEST_VIOLATED: ["Protected file changed or named test regressed.", "Review the diff and update the Brief if intentional."],
+  POLICY_CONFIG_MODIFIED: ["A cupaudit policy, hook, or CI workflow file was modified.", "Require CODEOWNERS or security team review before relaxing guardrails."],
+  EXEMPTION_ADDED: ["A new inline exemption comment was added in this diff.", "Verify the business justification and record reviewer approval in PR."],
 };

@@ -115,8 +115,13 @@ npx cupaudit init
 | `npx cupaudit --staged` | Audit staged changes (ideal for Git `pre-commit` hooks) |
 | `npx cupaudit --base main` | Audit branch diff against `main...HEAD` (for PRs & CI) |
 | `npx cupaudit --check-source` | Also audit source & manifest diffs (suppressions, secrets, empty `catch`, `finally` unlock, new deps) |
+| `npx cupaudit --audit-governance` | Block guardrail policy edits and report newly added inline exemptions |
+| `npx cupaudit --strict-governance` | Block policy edits and newly added inline exemptions |
 | `npx cupaudit --hook` | Exit `2` on violations & silent `0` on pass (Claude Code + Codex `PostToolUse` / `Stop` compatible) |
 | `npx cupaudit --json` | Emit machine-readable JSON for custom pipelines |
+| `npx cupaudit --sarif` | Emit SARIF 2.1.0 for GitHub Code Scanning and SIEM pipelines |
+| `npx cupaudit axioms` | Show the engineering constraints behind cupaudit's rules |
+| `npx cupaudit exemptions --blame` | Inventory tracked inline exemptions with Git attribution |
 | `npx cupaudit init [--claude] [--codex] [--github]` | Generate agent hooks & GitHub Action (defaults to all three) |
 
 ---
@@ -129,6 +134,7 @@ npx cupaudit init
 - 🤖 [Claude Code & OpenAI Codex hooks](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#ai-agent-integration-claude-code--openai-codex)
 - 🔄 [GitHub Actions CI integration](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#github-actions)
 - ✅ [Scoped ignores & exemptions](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#intentional-test-changes)
+- 🏢 [Enterprise governance & SARIF 2.1.0](https://github.com/ACatNight/cupaudit/blob/main/docs/enterprise-governance.md)
 - 📦 [Publishing a release](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#publishing-a-release)
 
 <details>

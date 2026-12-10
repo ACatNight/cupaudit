@@ -37,7 +37,7 @@ try {
   const [pack] = JSON.parse(execSync("npm pack --json --pack-destination ..", {
     cwd: staging, encoding: "utf8",
   }));
-  if (pack.size >= 30_000) throw new Error("Package is " + pack.size + " bytes; expected less than 30000.");
+  if (pack.size >= 36_000) throw new Error("Package is " + pack.size + " bytes; expected less than 36000.");
   console.error("Package size: " + pack.size + " bytes");
   console.log(path.join(output, pack.filename));
 } finally {

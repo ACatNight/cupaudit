@@ -1,13 +1,22 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import { collectChangedFiles, repositoryRoot } from "../src/git.mjs";
 import { evaluateFileChange } from "../src/analyzer.mjs";
 import { evaluateSourceGuards } from "../src/source-guard.mjs";
 import { applyRuleConfig, loadConfig } from "../src/config.mjs";
 import { applyIgnores, collectIgnores } from "../src/ignores.mjs";
 import { RULES } from "../src/rules.mjs";
+import { AXIOMS, axiomForRule } from "../src/axioms.mjs";
 import { runInit, runUninstall } from "../src/init.mjs";
 import { doctor } from "../src/doctor.mjs";
 import { theme } from "../src/theme.mjs";
+import { formatSarif } from "../src/sarif.mjs";
+import {
+  evaluateGovernanceGuards,
+  scanRepositoryExemptions,
+  verifyExemptionLedger,
+  writeExemptionLedger,
+} from "../src/governance.mjs";
 import {
   approveProtectedFile,
   clearBrief,
@@ -16,6 +25,10 @@ import {
   runInteractiveBrief,
   saveBrief,
 } from "../src/brief.mjs";
+
+const PKG_VERSION = JSON.parse(
+  fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
+).version;
 
 const { YELLOW, GREEN, CYAN, DIM, BOLD, RESET, ok } = theme(process.stdout);
 
@@ -44,6 +57,13 @@ function parseArgs(argv) {
     mode: "working",
     base: "main",
     json: false,
+    sarif: false,
+    format: "text",
+    auditGovernance: false,
+    strictGovernance: false,
+    blame: false,
+    writeLedger: false,
+    verifyLedger: false,
     explain: null,
     hookMode: false,
     checkSource: false,
@@ -61,7 +81,7 @@ function parseArgs(argv) {
   };
 
   let idx = 0;
-  if (["init", "check", "brief", "doctor", "uninstall"].includes(argv[0])) {
+  if (["init", "check", "brief", "doctor", "uninstall", "exemptions", "axioms"].includes(argv[0])) {
     opts.command = argv[0];
     idx = 1;
   }
@@ -72,8 +92,34 @@ function parseArgs(argv) {
     else if (arg === "--base" && argv[i + 1]) {
       opts.mode = "base";
       opts.base = argv[++i];
-    } else if (arg === "--json") opts.json = true;
-    else if (arg === "--explain") {
+    } else if (arg === "--json") {
+      opts.json = true;
+      opts.sarif = false;
+      opts.format = "json";
+    } else if (arg === "--sarif") {
+      opts.json = false;
+      opts.sarif = true;
+      opts.format = "sarif";
+    } else if (arg === "--format" && argv[i + 1]) {
+      const fmt = argv[++i].toLowerCase();
+      if (!["text", "json", "sarif"].includes(fmt)) {
+        throw new Error("Unsupported --format value: " + fmt + ". Use text, json, or sarif.");
+      }
+      opts.format = fmt;
+      opts.json = fmt === "json";
+      opts.sarif = fmt === "sarif";
+    } else if (arg === "--audit-governance") {
+      opts.auditGovernance = true;
+    } else if (arg === "--strict-governance") {
+      opts.auditGovernance = true;
+      opts.strictGovernance = true;
+    } else if (arg === "--blame") {
+      opts.blame = true;
+    } else if (arg === "--write-ledger") {
+      opts.writeLedger = true;
+    } else if (arg === "--verify-ledger") {
+      opts.verifyLedger = true;
+    } else if (arg === "--explain") {
       opts.explain = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : "";
     }
     else if (arg === "--hook" || arg === "--claude-hook") opts.hookMode = true;
@@ -122,13 +168,15 @@ function parseArgs(argv) {
 
 function printHelp() {
   console.log(`
-${BOLD}${CYAN}cupaudit${RESET} v1.2.2 — The 3-Minute Rule (before prompting) + 30-Second Rule (before merging) for Claude Code, OpenAI Codex, Git & CI.
+${BOLD}${CYAN}cupaudit${RESET} v${PKG_VERSION} — The 3-Minute Rule (before prompting) + 30-Second Rule (before merging) for Claude Code, OpenAI Codex, Git & CI.
 
 Usage:
   cupaudit brief "<task>" [opts]  3-Minute Rule: define boundaries & generate an AI-ready prompt + active contract
-  cupaudit [check] [options]      30-Second Rule: audit test, source, manifest & active 3-Minute Brief regressions (v1.2.2)
+  cupaudit [check] [options]      30-Second Rule: audit test, source, manifest & active 3-Minute Brief regressions (v${PKG_VERSION})
+  cupaudit exemptions [options]   Inventory inline exemptions across the repo & manage tamper-evident audit ledger
+  cupaudit axioms [--json]        Print the 7 evidence-backed engineering constraints governing cupaudit rules
   cupaudit doctor [--json]        Diagnose the current project
-  cupaudit uninstall [options]   Remove generated integrations
+  cupaudit uninstall [options]    Remove generated integrations
   cupaudit init [options]         Scaffold Claude Code + OpenAI Codex hooks & GitHub Actions
 
 Brief Options (3-Minute Rule):
@@ -141,22 +189,32 @@ Brief Options (3-Minute Rule):
   --clear           Remove the active .cupaudit/brief.json contract
 
 Check Options (30-Second Rule):
-  --staged          Check staged files (for git pre-commit hooks)
-  --base <branch>   Check branch diff against <branch>...HEAD (for PR / CI)
-  --check-source    Also check source & manifest diffs (QA suppressions, secrets, empty catch, finally unlock, new deps)
-  --hook            Exit with code 2 on errors & exit 0 on pass (silent when clean)
-  --warn-only       Report findings without failing (alias: --no-fail)
-  --claude-hook     Alias for --hook
-  --json            Output machine-readable JSON, including scoped ignores
-  --explain RULE_ID Explain a rule and how to address it
+  --staged             Check staged files (for git pre-commit hooks)
+  --base <branch>      Check branch diff against <branch>...HEAD (for PR / CI)
+  --check-source       Also check source & manifest diffs (QA suppressions, secrets, empty catch, finally unlock, new deps)
+  --audit-governance   Flag policy/hook config edits (BLOCK) & newly added inline exemptions (WARN)
+  --strict-governance  Same as --audit-governance, but escalate newly added inline exemptions to BLOCK
+  --hook               Exit with code 2 on errors & exit 0 on pass (silent when clean)
+  --warn-only          Report findings without failing (alias: --no-fail)
+  --claude-hook        Alias for --hook
+  --json               Output machine-readable JSON, including scoped ignores
+  --sarif              Output OASIS SARIF 2.1.0 for GitHub Code Scanning / SIEMs (alias: --format sarif)
+  --format <fmt>       Output format: text, json, or sarif
+  --explain RULE_ID    Explain a rule, how to address it, and its governing empirical constraint
+
+Exemptions Options:
+  --blame              Include git blame author, commit & date for each inline exemption
+  --json               Output exemption inventory or ledger verification as JSON
+  --write-ledger       Append current exemptions to hash-chained .cupaudit/exemptions.jsonl
+  --verify-ledger      Verify SHA-256 hash chain integrity of .cupaudit/exemptions.jsonl
 
 Init Options:
-  --claude          Generate .claude/settings.json & shell safety hook
-  --codex           Generate .codex/hooks.json & shell safety hook (run /hooks in Codex to trust)
-  --github          Generate .github/workflows/cupaudit.yml
-  --cursor          Manage .cursor/rules/cupaudit.mdc
-  --git-hook        Manage the Git pre-commit hook
-  --all             Select all integrations
+  --claude             Generate .claude/settings.json & shell safety hook
+  --codex              Generate .codex/hooks.json & shell safety hook (run /hooks in Codex to trust)
+  --github             Generate .github/workflows/cupaudit.yml
+  --cursor             Manage .cursor/rules/cupaudit.mdc
+  --git-hook           Manage the Git pre-commit hook
+  --all                Select all integrations
   (init defaults to Claude, Codex and GitHub. Uninstall defaults to all.)
 `);
 }
@@ -176,8 +234,78 @@ async function main() {
       process.exit(1);
     }
     const [trigger, guidance] = RULES[opts.explain];
-    console.log(opts.explain + "\n" + trigger + "\n" + guidance);
+    const axiom = axiomForRule(opts.explain);
+    console.log(
+      [
+        opts.explain,
+        trigger,
+        guidance,
+        `Constraint [${axiom.id}]: ${axiom.title} — ${axiom.constraint}`,
+        `Rationale: ${axiom.rationale}`,
+      ].join("\n")
+    );
     process.exit(0);
+  }
+
+  if (opts.command === "axioms") {
+    if (opts.json) {
+      console.log(JSON.stringify({ version: PKG_VERSION, count: AXIOMS.length, axioms: AXIOMS }, null, 2));
+      return;
+    }
+    console.log(`\n${BOLD}${CYAN}cupaudit Engineering Constraints (${AXIOMS.length})${RESET}\n`);
+    for (const axiom of AXIOMS) {
+      console.log(`${BOLD}[${axiom.id}]${RESET} ${axiom.title}`);
+      console.log(`  Constraint: ${axiom.constraint}`);
+      console.log(`  Rationale:  ${axiom.rationale}`);
+      if (axiom.rules.length > 0) {
+        console.log(`  Rules:      ${DIM}${axiom.rules.join(", ")}${RESET}`);
+      }
+      console.log("");
+    }
+    return;
+  }
+
+  if (opts.command === "exemptions") {
+    const cwd = repositoryRoot(process.cwd(), { required: true });
+    if (opts.verifyLedger) {
+      const result = verifyExemptionLedger(cwd);
+      if (opts.json) {
+        console.log(JSON.stringify(result, null, 2));
+      } else if (result.valid) {
+        console.log(`${GREEN}${ok} Exemption ledger verified${RESET} ${DIM}(${result.entries} entry/entries, head ${result.headHash.slice(0, 12)})${RESET}`);
+      } else {
+        console.error(`cupaudit: exemption ledger verification failed: ${result.error}`);
+      }
+      if (!result.valid) process.exitCode = 1;
+      return;
+    }
+
+    const exemptions = scanRepositoryExemptions(cwd, { includeBlame: opts.blame });
+    let ledgerResult = null;
+    if (opts.writeLedger) {
+      ledgerResult = writeExemptionLedger(cwd, exemptions);
+    }
+
+    if (opts.json) {
+      console.log(JSON.stringify({ count: exemptions.length, exemptions, ...(ledgerResult ? { ledger: ledgerResult } : {}) }, null, 2));
+    } else if (exemptions.length === 0) {
+      console.log(`${GREEN}${ok} No inline exemptions found in tracked files.${RESET}`);
+      if (ledgerResult) {
+        console.log(`${DIM}Ledger updated: ${ledgerResult.ledgerPath} (${ledgerResult.total} total entries)${RESET}`);
+      }
+    } else {
+      console.log(`${BOLD}Inline exemptions (${exemptions.length}):${RESET}`);
+      for (const item of exemptions) {
+        const scope = item.rule !== "*" ? ` [${item.rule}]` : "";
+        const blame = item.author ? ` ${DIM}(${item.author}, ${item.commit}, ${item.date})${RESET}` : "";
+        const reason = item.reason ? item.reason : "(no reason provided)";
+        console.log(`  ${CYAN}${item.filePath}:${item.line}${RESET} ${item.kind}${scope} — ${reason}${blame}`);
+      }
+      if (ledgerResult) {
+        console.log(`\n${GREEN}${ok} Appended ${ledgerResult.written} record(s) to ${ledgerResult.ledgerPath} (${ledgerResult.total} total).${RESET}`);
+      }
+    }
+    return;
   }
 
   if (opts.command === "brief") {
@@ -295,14 +423,27 @@ async function main() {
     ? evaluateBriefContract({ cwd, mode: opts.mode, brief: activeBrief, allChangedPaths, testFindings })
     : [];
 
-  const ignores = [...new Map([...sourceFiles, ...testFiles].map((entry) => [entry.filePath, entry])).values()].flatMap(collectIgnores);
-  const configured = applyRuleConfig([...testFindings, ...sourceFindings], config);
-  const allFindings = applyIgnores(configured, ignores).concat(briefFindings);
+  const governance = opts.auditGovernance
+    ? evaluateGovernanceGuards({
+        allChangedPaths,
+        testFiles,
+        sourceFiles,
+        strict: opts.strictGovernance,
+      })
+    : { policyFindings: [], exemptionFindings: [] };
+
+  const dedupedEntries = [...new Map([...sourceFiles, ...testFiles].map((entry) => [entry.filePath, entry])).values()];
+  const ignores = dedupedEntries.flatMap(collectIgnores);
+  const configured = applyRuleConfig([...testFindings, ...sourceFindings, ...governance.exemptionFindings], config);
+  const allFindings = applyIgnores(configured, ignores).concat(briefFindings, governance.policyFindings);
   const errors = allFindings.filter((f) => f.severity === "error");
   const warnings = allFindings.filter((f) => f.severity === "warn");
 
   const blocking = errors.length > 0 && !opts.warnOnly;
-  if (opts.json) {
+  if (opts.sarif) {
+    const sourceMap = new Map(dedupedEntries.map((entry) => [entry.filePath, entry.afterSource || ""]));
+    console.log(JSON.stringify(formatSarif({ findings: allFindings, version: PKG_VERSION, sourceMap }), null, 2));
+  } else if (opts.json) {
     console.log(
       JSON.stringify(
         {
@@ -355,7 +496,7 @@ async function main() {
     );
   }
 
-  if (!opts.json && !opts.hookMode && ignores.length > 0) {
+  if (!opts.json && !opts.sarif && !opts.hookMode && ignores.length > 0) {
     const suppressed = ignores.reduce((total, ignore) => total + ignore.hits, 0);
     console.log("Scoped ignores: " + ignores.length + " directive(s), " + suppressed + " finding(s) suppressed. Use --json for reasons.");
   }
