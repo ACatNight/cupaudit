@@ -1,4 +1,6 @@
 export const RULES = {
+  BRIEF_PROTECTED_FILE_TAMPERED: ["A SHA-256 locked test changed or disappeared.", "Restore the reviewed content or approve the new fingerprint after review."],
+  BRIEF_BLAST_RADIUS_EXCEEDED: ["The number of changed paths exceeds the active Brief limit.", "Revert unrelated changes or review the task scope."],
   NEW_SKIP_ADDED: ["New skip or expected failure.", "Restore the test or document the skip."],
   NEW_ONLY_ADDED: ["New focused test.", "Remove the focus modifier."],
   TEST_FILE_DELETED: ["Test file removed.", "Restore or replace its coverage."],

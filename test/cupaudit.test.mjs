@@ -257,25 +257,27 @@ describe("cupaudit init (Claude Code + OpenAI Codex + GitHub Actions) & Shell Gu
       runInit(options);
       const original = read();
       const originalClaude = read(claudeConfig);
-      assert.equal(originalClaude.hooks.PostToolUse[0].hooks[0].command, "npx cupaudit --hook --check-source");
-      delete originalClaude.hooks.Stop; // Existing Claude configurations only had PostToolUse.
+      assert.match(originalClaude.hooks.PostToolUse[0].hooks[0].command, /cupaudit-diff-guard\.mjs PostToolUse$/);
+      assert.match(original.hooks.Stop[0].hooks[0].command, /cupaudit-diff-guard\.mjs" Stop$/);
+      originalClaude.hooks.PostToolUse[0].hooks[0].command = "npx cupaudit --hook --check-source";
+      delete originalClaude.hooks.Stop;
       fs.writeFileSync(claudeConfig, JSON.stringify(originalClaude), "utf8");
-      assert.equal(original.hooks.Stop[0].hooks[0].command, "npx cupaudit --hook --check-source");
+      original.hooks.Stop[0].hooks[0].command = "node bin/cupaudit.mjs --hook --check-source";
       const custom = { type: "command", command: "node custom.mjs" };
       original.hooks.Stop[0].hooks.push(custom);
       fs.writeFileSync(config, JSON.stringify(original), "utf8");
 
-      runInit({ ...options, localScan: true });
+      runInit(options);
       const updated = read();
       const updatedClaude = read(claudeConfig);
       for (const event of ["PostToolUse", "Stop"]) {
         assert.equal(updatedClaude.hooks[event].length, 1);
-        assert.equal(updatedClaude.hooks[event][0].hooks[0].command, "node bin/cupaudit.mjs --hook --check-source");
+        assert.equal(updatedClaude.hooks[event][0].hooks[0].command, "node .claude/hooks/cupaudit-diff-guard.mjs " + event);
         assert.equal(updated.hooks[event].length, 1);
-        assert.equal(updated.hooks[event][0].hooks[0].command, "node bin/cupaudit.mjs --hook --check-source");
+        assert.ok(updated.hooks[event][0].hooks[0].command.endsWith('/.codex/hooks/cupaudit-diff-guard.mjs" ' + event));
       }
       assert.deepEqual(updated.hooks.Stop[0].hooks[1], custom);
-      runInit({ ...options, localScan: true });
+      runInit(options);
       assert.deepEqual(read(), updated);
       assert.deepEqual(read(claudeConfig), updatedClaude);
     } finally {
@@ -286,7 +288,8 @@ describe("cupaudit init (Claude Code + OpenAI Codex + GitHub Actions) & Shell Gu
   it("scaffolds Claude, Codex, and GitHub files and blocks dangerous shell commands with exit code 2", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cupaudit-init-"));
     const created = runInit({ cwd: tmpDir, claude: true, codex: true, github: true });
-    assert.equal(created.length, 5);
+    // allow-test-change: init now also generates two diff runners
+    assert.equal(created.length, 7);
 
     const claudeGuard = path.join(tmpDir, ".claude/hooks/cupaudit-shell-guard.mjs");
     const codexGuard = path.join(tmpDir, ".codex/hooks/cupaudit-shell-guard.mjs");
@@ -368,7 +371,7 @@ describe("3-Minute Rule (cupaudit brief) Closed-Loop Contract", () => {
       const changed = cli("--hook", "--json");
       assert.equal(changed.status, 2);
       assert.deepEqual(JSON.parse(changed.stdout).findings.map(({ rule, filePath }) => [rule, filePath]), [
-        ["BRIEF_PROTECTED_TEST_VIOLATED", protectedPath],
+        ["BRIEF_PROTECTED_FILE_TAMPERED", protectedPath],
       ]);
 
       write(protectedPath, original);
@@ -376,7 +379,7 @@ describe("3-Minute Rule (cupaudit brief) Closed-Loop Contract", () => {
       const renamed = cli("--staged", "--json");
       assert.equal(renamed.status, 1);
       assert.deepEqual(JSON.parse(renamed.stdout).findings.map(({ rule, filePath }) => [rule, filePath]), [
-        ["BRIEF_PROTECTED_TEST_VIOLATED", protectedPath],
+        ["BRIEF_PROTECTED_FILE_TAMPERED", protectedPath],
       ]);
 
       git("mv", "tests/renamed.test.ts", protectedPath);
@@ -922,8 +925,9 @@ describe("v1.2 diff diagnostics", () => {
       const warning = cli("--check-source");
       assert.equal(warning.status, 0);
       assert.match(plain(warning.stdout), /price\.test\.js:2 \(EXPECTED_VALUE_MUTATED\)/);
-      const quiet = cli("--hook", "--check-source");
-      assert.deepEqual([quiet.status, quiet.stdout, quiet.stderr], [0, "", ""]);
+      const advisory = cli("--hook", "--check-source");
+      assert.deepEqual([advisory.status, advisory.stderr], [0, ""]);
+      assert.match(JSON.parse(advisory.stdout).hookSpecificOutput.additionalContext, /EXPECTED_VALUE_MUTATED/);
 
       write("package.json", '{\n  "scripts": {"test": "node --test || true"}\n}\n');
       const blocked = cli("--check-source");

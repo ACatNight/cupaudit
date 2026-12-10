@@ -1,0 +1,38 @@
+name: Publish to npm
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org/
+      - name: Verify release tag
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+      - run: npm test
+      - name: Verify packaged CLI
+        id: pack
+        run: |
+          package_file="$(node scripts/pack-release.mjs)"
+          echo "file=$package_file" >> "$GITHUB_OUTPUT"
+          cd "$(mktemp -d)"
+          npm init -y
+          npm install --offline --no-audit --no-fund "$package_file"
+          ./node_modules/.bin/cupaudit --help
+      - name: Publish package with provenance
+        env:
+          PACKAGE_FILE: ${{ steps.pack.outputs.file }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "$PACKAGE_FILE" --provenance

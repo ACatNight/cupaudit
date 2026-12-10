@@ -3,7 +3,7 @@ import path from "node:path";
 import { detectLanguage } from "./adapters/index.mjs";
 
 const LEVELS = new Set(["error", "warn", "off"]);
-const LANGUAGES = new Set(["js", "python", "go", "unknown"]);
+const LANGUAGES = new Set(["js", "python", "go", "rust", "java", "kotlin", "unknown"]);
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 function readRules(rules = {}) {
@@ -29,7 +29,7 @@ export function loadConfig(cwd) {
   try {
     content = fs.readFileSync(path.join(cwd, ".cupauditrc"), "utf8");
   } catch (error) {
-    if (error.code === "ENOENT") return { rules: {}, overrides: [], hookWarnings: false };
+    if (error.code === "ENOENT") return { rules: {}, overrides: [], hookWarnings: true };
     throw error;
   }
   let config;
@@ -44,7 +44,7 @@ export function loadConfig(cwd) {
       throw new Error("unknown configuration key: " + key);
     }
   }
-  const { rules, overrides = [], hookWarnings = false } = config;
+  const { rules, overrides = [], hookWarnings = true } = config;
   if (!Array.isArray(overrides)) throw new Error("overrides must be an array");
   if (typeof hookWarnings !== "boolean") throw new Error("hookWarnings must be a boolean");
   return {
@@ -61,7 +61,7 @@ export function loadConfig(cwd) {
         throw new Error("files must contain repository-relative globs using forward slashes");
       }
       if (language !== undefined && !LANGUAGES.has(language)) {
-        throw new Error("language must be js, python, go, or unknown");
+        throw new Error("language must be one of: " + [...LANGUAGES].join(", "));
       }
       return { files: files?.map(compileGlob), language, rules: readRules(rules) };
     }),
@@ -71,7 +71,7 @@ export function loadConfig(cwd) {
 export function applyRuleConfig(findings, config) {
   return findings.flatMap((finding) => {
     const filePath = finding.filePath.replace(/\\/g, "/");
-    const language = /\.go$/i.test(filePath) ? "go" : detectLanguage(filePath);
+    const language = detectLanguage(filePath);
     let severity = config.rules[finding.rule] ?? finding.severity;
     for (const override of config.overrides) {
       if (override.language !== undefined && override.language !== language) continue;

@@ -15,7 +15,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "test": "node --test test/cupaudit.test.mjs test/false-positive.test.mjs",
+    "test": "node --test test/cupaudit.test.mjs test/false-positive.test.mjs test/ux-hardening.test.mjs test/multilang-agents.test.mjs test/brief-locks.test.mjs",
     "test:fp": "node --test test/false-positive.test.mjs",
     "setup": "node bin/cupaudit.mjs init --codex --claude",
     "audit": "node bin/cupaudit.mjs --check-source"
@@ -36,5 +36,13 @@
   "license": "MIT",
   "engines": {
     "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ACatNight/cupaudit.git"
+  },
+  "homepage": "https://github.com/ACatNight/cupaudit#readme",
+  "bugs": {
+    "url": "https://github.com/ACatNight/cupaudit/issues"
   }
 }

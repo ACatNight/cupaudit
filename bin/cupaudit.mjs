@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { collectChangedFiles } from "../src/git.mjs";
+import { collectChangedFiles, repositoryRoot } from "../src/git.mjs";
 import { evaluateFileChange } from "../src/analyzer.mjs";
 import { evaluateSourceGuards } from "../src/source-guard.mjs";
 import { applyRuleConfig, loadConfig } from "../src/config.mjs";
 import { applyIgnores, collectIgnores } from "../src/ignores.mjs";
 import { RULES } from "../src/rules.mjs";
-import { runInit } from "../src/init.mjs";
+import { runInit, runUninstall } from "../src/init.mjs";
+import { doctor } from "../src/doctor.mjs";
+import { theme } from "../src/theme.mjs";
 import {
+  approveProtectedFile,
   clearBrief,
   evaluateBriefContract,
   loadActiveBrief,
@@ -16,13 +17,26 @@ import {
   saveBrief,
 } from "../src/brief.mjs";
 
-const RED = "\x1b[31m";
-const YELLOW = "\x1b[33m";
-const GREEN = "\x1b[32m";
-const CYAN = "\x1b[36m";
-const DIM = "\x1b[2m";
-const BOLD = "\x1b[1m";
-const RESET = "\x1b[0m";
+const { YELLOW, GREEN, CYAN, DIM, BOLD, RESET, ok } = theme(process.stdout);
+
+function location(finding) {
+  return finding.line ? finding.filePath + ":" + finding.line : finding.filePath;
+}
+
+function printAdvisory(findings, warnOnly) {
+  const lines = findings.map((f) =>
+    "  [WARN] " + location(f) + " (" + f.rule + "): " + f.message
+  );
+  const context = ["cupaudit advisory" + (warnOnly ? " (--warn-only)" : ""), ...lines].join("\n");
+  const hookEventName = process.env.CUPAUDIT_HOOK_EVENT;
+  if (hookEventName === "Stop" && (process.env.CUPAUDIT_HOOK_AGENT === "codex" || process.env.CUPAUDIT_STOP_ACTIVE === "1")) {
+    console.log(JSON.stringify({ systemMessage: context }));
+    return;
+  }
+  console.log(JSON.stringify({
+    hookSpecificOutput: { hookEventName, additionalContext: context },
+  }));
+}
 
 function parseArgs(argv) {
   const opts = {
@@ -47,7 +61,7 @@ function parseArgs(argv) {
   };
 
   let idx = 0;
-  if (argv[0] === "init" || argv[0] === "check" || argv[0] === "brief") {
+  if (["init", "check", "brief", "doctor", "uninstall"].includes(argv[0])) {
     opts.command = argv[0];
     idx = 1;
   }
@@ -63,10 +77,14 @@ function parseArgs(argv) {
       opts.explain = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : "";
     }
     else if (arg === "--hook" || arg === "--claude-hook") opts.hookMode = true;
+    else if (arg === "--warn-only" || arg === "--no-fail") opts.warnOnly = true;
     else if (arg === "--check-source") opts.checkSource = true;
     else if (arg === "--claude") opts.initClaude = true;
     else if (arg === "--codex") opts.initCodex = true;
     else if (arg === "--github") opts.initGithub = true;
+    else if (arg === "--cursor") opts.initCursor = true;
+    else if (arg === "--git-hook") opts.initGitHook = true;
+    else if (arg === "--all") opts.initAll = true;
     else if (arg === "--state" && argv[i + 1]) {
       opts.briefState = argv[++i];
       opts.briefHasFlags = true;
@@ -79,6 +97,12 @@ function parseArgs(argv) {
     } else if (arg === "--forbid" && argv[i + 1]) {
       opts.briefForbid.push(argv[++i]);
       opts.briefHasFlags = true;
+    } else if (opts.command === "brief" && ["--max-files", "--approve"].includes(arg)) {
+      const value = argv[++i];
+      if (!value || value.startsWith("--")) throw new Error(arg + " requires a value");
+      if (arg === "--approve") opts.briefApprove = value;
+      else opts.briefMaxFiles = value;
+      opts.briefHasFlags = true;
     } else if (arg === "--clear") {
       opts.briefClear = true;
     } else if (arg === "-h" || arg === "--help") opts.help = true;
@@ -87,10 +111,10 @@ function parseArgs(argv) {
     }
   }
 
-  if (opts.command === "init" && !opts.initClaude && !opts.initCodex && !opts.initGithub) {
-    opts.initClaude = true;
-    opts.initCodex = true;
-    opts.initGithub = true;
+  const selected = opts.initClaude || opts.initCodex || opts.initGithub || opts.initCursor || opts.initGitHook;
+  if (["init", "uninstall"].includes(opts.command) && (opts.initAll || !selected)) {
+    opts.initClaude = opts.initCodex = opts.initGithub = true;
+    opts.initCursor = opts.initGitHook = opts.initAll || opts.command === "uninstall";
   }
 
   return opts;
@@ -103,6 +127,8 @@ ${BOLD}${CYAN}cupaudit${RESET} v1.2.0 — The 3-Minute Rule (before prompting) +
 Usage:
   cupaudit brief "<task>" [opts]  3-Minute Rule: define boundaries & generate an AI-ready prompt + active contract
   cupaudit [check] [options]      30-Second Rule: audit test, source, manifest & active 3-Minute Brief regressions (v1.2.0)
+  cupaudit doctor [--json]        Diagnose the current project
+  cupaudit uninstall [options]   Remove generated integrations
   cupaudit init [options]         Scaffold Claude Code + OpenAI Codex hooks & GitHub Actions
 
 Brief Options (3-Minute Rule):
@@ -110,13 +136,16 @@ Brief Options (3-Minute Rule):
   --failure <rule>  Failure, timeout & button-unlock cleanup rule
   --protect <list>  Lock repo-relative test files or protect named tests (comma-separated)
   --forbid <list>   Forbidden file/folder path(s) AI must NOT edit (comma-separated)
+  --max-files <N>   Cap the number of changed files
+  --approve <file>  Refresh a reviewed test fingerprint (use --staged for index content)
   --clear           Remove the active .cupaudit/brief.json contract
 
 Check Options (30-Second Rule):
   --staged          Check staged files (for git pre-commit hooks)
   --base <branch>   Check branch diff against <branch>...HEAD (for PR / CI)
   --check-source    Also check source & manifest diffs (QA suppressions, secrets, empty catch, finally unlock, new deps)
-  --hook            Exit with code 2 on errors & exit 0 on pass (silent by default)
+  --hook            Exit with code 2 on errors & exit 0 on pass (silent when clean)
+  --warn-only       Report findings without failing (alias: --no-fail)
   --claude-hook     Alias for --hook
   --json            Output machine-readable JSON, including scoped ignores
   --explain RULE_ID Explain a rule and how to address it
@@ -125,7 +154,10 @@ Init Options:
   --claude          Generate .claude/settings.json & shell safety hook
   --codex           Generate .codex/hooks.json & shell safety hook (run /hooks in Codex to trust)
   --github          Generate .github/workflows/cupaudit.yml
-  (default: generates all three)
+  --cursor          Manage .cursor/rules/cupaudit.mdc
+  --git-hook        Manage the Git pre-commit hook
+  --all             Select all integrations
+  (init defaults to Claude, Codex and GitHub. Uninstall defaults to all.)
 `);
 }
 
@@ -149,11 +181,17 @@ async function main() {
   }
 
   if (opts.command === "brief") {
+    const cwd = repositoryRoot();
+    if (opts.briefApprove) {
+      if (opts.briefClear || opts.mode === "base") throw new Error("Use --approve alone or with --staged");
+      console.log("Approved protected test: " + approveProtectedFile(cwd, opts.briefApprove, opts.mode));
+      return;
+    }
     if (opts.briefClear) {
-      const removed = clearBrief(process.cwd());
+      const removed = clearBrief(cwd);
       console.log(
         removed
-          ? `${GREEN}✓ Active 3-Minute Brief cleared.${RESET}`
+          ? `${GREEN}${ok} Active 3-Minute Brief cleared.${RESET}`
           : `${DIM}No active 3-Minute Brief found.${RESET}`
       );
       process.exit(0);
@@ -162,21 +200,22 @@ async function main() {
     let result;
     if (!opts.briefHasFlags && process.stdin.isTTY) {
       result = await runInteractiveBrief({
-        cwd: process.cwd(),
+        cwd,
         initialTask: opts.briefTask,
       });
     } else {
       result = saveBrief({
-        cwd: process.cwd(),
+        cwd,
         task: opts.briefTask || "Untitled task",
         stateOwnership: opts.briefState || undefined,
         failurePath: opts.briefFailure || undefined,
         protectedTests: opts.briefProtect,
         forbiddenChanges: opts.briefForbid,
+        maxFiles: opts.briefMaxFiles,
       });
     }
 
-    console.log(`\n${GREEN}${BOLD}✓ 3-Minute Boundary Brief saved!${RESET}`);
+    console.log(`\n${GREEN}${BOLD}${ok} 3-Minute Boundary Brief saved!${RESET}`);
     for (const rel of result.files) {
       console.log(`  ${CYAN}+${RESET} ${rel}`);
     }
@@ -187,21 +226,28 @@ async function main() {
     process.exit(0);
   }
 
-  if (opts.command === "init") {
-    const cwd = process.cwd();
-    const packageRoot = fileURLToPath(new URL("../", import.meta.url));
-    const created = runInit({
-      cwd,
-      localScan: path.relative(cwd, packageRoot) === "",
+  if (opts.command === "doctor") {
+    const report = doctor(process.cwd());
+    console.log(opts.json ? JSON.stringify(report, null, 2) :
+      report.map(({ name, detail }) => name + ": " + detail).join("\n"));
+    return;
+  }
+
+  if (["init", "uninstall"].includes(opts.command)) {
+    const uninstall = opts.command === "uninstall";
+    const changed = (uninstall ? runUninstall : runInit)({
+      cwd: repositoryRoot(),
       claude: opts.initClaude,
       codex: opts.initCodex,
       github: opts.initGithub,
+      cursor: opts.initCursor,
+      gitHook: opts.initGitHook,
     });
-    console.log(`\n${GREEN}${BOLD}✓ cupaudit initialized!${RESET}\n`);
-    for (const rel of created) {
-      console.log(`  ${CYAN}+${RESET} ${rel}`);
+    console.log(`\n${GREEN}${BOLD}${ok} ${uninstall ? "cupaudit integrations removed." : "cupaudit initialized!"}${RESET}\n`);
+    for (const rel of changed) {
+      console.log("  " + rel);
     }
-    if (opts.initCodex) {
+    if (opts.initCodex && !uninstall) {
       console.log(
         `\n${YELLOW}Note for OpenAI Codex:${RESET} Run ${BOLD}/hooks${RESET} in Codex CLI (or Settings > Hooks in the desktop app) once to trust ${CYAN}.codex/hooks.json${RESET}.`
       );
@@ -209,16 +255,27 @@ async function main() {
     process.exit(0);
   }
 
+  const cwd = repositoryRoot(process.cwd(), { required: true });
   let config;
+  let activeBrief;
   try {
-    config = loadConfig(process.cwd());
+    config = loadConfig(cwd);
   } catch (error) {
     console.error("cupaudit: invalid .cupauditrc: " + error.message);
-    process.exit(opts.hookMode ? 2 : 1);
+    process.exitCode = opts.hookMode && !opts.warnOnly && !process.env.CUPAUDIT_HOOK_EVENT ? 2 : 1;
+    return;
+  }
+
+  try {
+    activeBrief = loadActiveBrief(cwd);
+  } catch (error) {
+    console.error("cupaudit: " + error.message);
+    process.exitCode = opts.hookMode && !opts.warnOnly ? 2 : 1;
+    return;
   }
 
   const { testFiles, sourceFiles, allChangedPaths } = collectChangedFiles({
-    cwd: process.cwd(),
+    cwd,
     mode: opts.mode,
     base: opts.base,
     includeSource: opts.checkSource,
@@ -234,17 +291,17 @@ async function main() {
     sourceFindings.push(...evaluateSourceGuards(entry));
   }
 
-  const activeBrief = loadActiveBrief(process.cwd());
   const briefFindings = activeBrief
-    ? evaluateBriefContract({ brief: activeBrief, allChangedPaths, testFindings })
+    ? evaluateBriefContract({ cwd, mode: opts.mode, brief: activeBrief, allChangedPaths, testFindings })
     : [];
 
-  const ignores = [...testFiles, ...sourceFiles].flatMap(collectIgnores);
+  const ignores = [...new Map([...sourceFiles, ...testFiles].map((entry) => [entry.filePath, entry])).values()].flatMap(collectIgnores);
   const configured = applyRuleConfig([...testFindings, ...sourceFindings], config);
   const allFindings = applyIgnores(configured, ignores).concat(briefFindings);
   const errors = allFindings.filter((f) => f.severity === "error");
   const warnings = allFindings.filter((f) => f.severity === "warn");
 
+  const blocking = errors.length > 0 && !opts.warnOnly;
   if (opts.json) {
     console.log(
       JSON.stringify(
@@ -252,6 +309,7 @@ async function main() {
           activeBrief: activeBrief ? activeBrief.task : null,
           checkedTestFiles: testFiles.length,
           checkedSourceFiles: sourceFiles.length,
+          warnOnly: Boolean(opts.warnOnly),
           errors: errors.length,
           warnings: warnings.length,
           findings: allFindings,
@@ -265,21 +323,23 @@ async function main() {
     if (!opts.hookMode) {
       const briefTag = activeBrief ? ` | 3-Minute Brief "${activeBrief.task}" honored` : "";
       console.log(
-        `${GREEN}✓ cupaudit passed${RESET} ${DIM}(${testFiles.length} test file(s), ${sourceFiles.length} source/manifest file(s) scanned${briefTag})${RESET}`
+        `${GREEN}${ok} cupaudit passed${RESET} ${DIM}(${testFiles.length} test file(s), ${sourceFiles.length} source/manifest file(s) scanned${briefTag})${RESET}`
       );
     }
-  } else if (opts.hookMode && errors.length === 0 && !config.hookWarnings) {
-    process.exit(0);
+  } else if (opts.hookMode && !blocking) {
+    if (opts.warnOnly || config.hookWarnings) printAdvisory(allFindings, opts.warnOnly);
   } else {
-    const out = opts.hookMode && errors.length > 0 ? console.error : console.log;
-    out(`\n${BOLD}${RED}🚨 cupaudit: Silent test or code regression detected!${RESET}`);
+    const stderr = opts.hookMode && blocking;
+    const out = stderr ? console.error : console.log;
+    const { RED, YELLOW, DIM, BOLD, RESET } = theme(stderr ? process.stderr : process.stdout, opts.hookMode);
+    out(`\n${BOLD}${RED}[!] cupaudit: Silent test or code regression detected!${RESET}`);
     out(
       `${DIM}Scanned ${testFiles.length} test file(s) & ${sourceFiles.length} source/manifest file(s) in '${opts.mode}' mode:${RESET}\n`
     );
 
     for (const f of allFindings) {
-      const badge = f.severity === "error" ? `${RED}[BLOCK]${RESET}` : `${YELLOW}[WARN]${RESET}`;
-      const loc = f.line ? `${f.filePath}:${f.line}` : f.filePath;
+      const badge = f.severity === "error" && !opts.warnOnly ? `${RED}[BLOCK]${RESET}` : `${YELLOW}[WARN]${RESET}`;
+      const loc = location(f);
       out(`  ${badge} ${BOLD}${loc}${RESET} ${DIM}(${f.rule})${RESET}`);
       out(`          ${f.message}`);
     }
@@ -300,10 +360,10 @@ async function main() {
     console.log("Scoped ignores: " + ignores.length + " directive(s), " + suppressed + " finding(s) suppressed. Use --json for reasons.");
   }
 
-  if (errors.length > 0) {
-    process.exit(opts.hookMode ? 2 : 1);
-  }
-  process.exit(0);
+  if (blocking) process.exitCode = opts.hookMode ? 2 : 1;
 }
 
-main();
+main().catch((error) => {
+  console.error("cupaudit: " + error.message);
+  process.exitCode = 1;
+});

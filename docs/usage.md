@@ -23,11 +23,14 @@ Place a JSON `.cupauditrc` at the repository root.
 Levels are `error` (block), `warn`, and `off`. Overrides apply in order after
 global rules. If both `files` and `language` are present, both must match.
 Use repository-relative paths with forward slashes. Globs support `*`, `**`,
-and `?`. Languages are `js` (including TypeScript), `python`, `go`, and `unknown`
+and `?`. Languages include JS/TS, Python, Go, Rust, Java, Kotlin, and unknown
 (for files without a recognized language). Brief boundaries remain independent.
 
-`hookWarnings` prints warning-only reports to stdout while keeping exit code
-`0`. Visibility depends on the agent's handling of successful hook output.
+`hookWarnings` defaults to true. Warning-only hooks emit JSON and exit `0`.
+Set `"hookWarnings": false` for silent warning-only hooks. Clean hooks stay
+silent. PostToolUse adds warnings to agent context. Codex Stop shows them in
+the UI. Claude Code Stop can add them to context and shows a UI message if
+the same turn already continued from Stop.
 Checks and configuration reads are local. Launching with `npx` may retrieve
 the package from npm. The hardcoded-secret rule reports the file and line
 without printing the matched credential. Treat audit output as internal
@@ -35,9 +38,9 @@ because other rules may include test literals or project content.
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | No blocking finding. Warnings may be present. |
+| `0` | No blocking finding, or findings in trial mode. |
 | `1` | Blocking finding or invalid configuration in normal mode. |
-| `2` | Blocking finding or invalid configuration in Hook mode. |
+| `2` | Blocking finding or invalid configuration in direct Hook mode. |
 
 ## The 3-Minute Rule (`cupaudit brief`)
 
@@ -160,9 +163,27 @@ def test_v1_tax(): ...
 
 For whole-file exemptions, include `cupaudit-ignore: <reason>` at the top of the file.
 
+## Try, diagnose, or remove integrations
+
+- Run `npx cupaudit --check-source --warn-only` (alias `--no-fail`) to see findings without failing. Command or configuration errors still fail. Include `--json` for the report and its `warnOnly` field.
+- Run `npx cupaudit doctor` (or `doctor --json`) to check Node, Git, the CLI entry, Claude Code, Codex, the generated GitHub workflow, and the active Brief. Confirm Codex activation and trust with `/hooks`.
+- Run `npx cupaudit init --claude --codex` to migrate existing scan hooks. The runner tries the project install, the cupaudit checkout, a global command, and the offline npm cache before allowing a bounded network fallback. Unexpected runner failures return success. Set `CUPAUDIT_DEBUG=1` to show runner diagnostics.
+- Add `--warn-only` after the event name in a generated scan command for advisory mode. For Codex, apply it to both `command` and `commandWindows`.
+- Run `npx cupaudit uninstall --claude`, `--codex`, or `--github` to remove selected integrations. With no selectors, it removes all three. Custom entries and edited scripts or workflows are preserved.
+- Audit reports use plain text when redirected. Set `NO_COLOR=1` to disable color, or `FORCE_COLOR=1` to enable color on redirected output when `NO_COLOR` and `TERM=dumb` do not apply.
+
+## Three-lock Brief and additional integrations
+
+- Create a contract with `cupaudit brief "Fix checkout" --protect tests/checkout.test.ts --max-files 3`. Existing test files get a SHA-256 fingerprint. Named tests continue to use audit findings. The cap excludes Brief metadata.
+- After reviewing a protected change, run `cupaudit brief --approve tests/checkout.test.ts`. Add `--staged` to approve the index. Other audit findings still apply. The failure-path text guides the agent. `--check-source` runs existing source checks.
+- Go, Rust, Java and Kotlin test files are scanned by default, including inline Rust tests. Adapters recognize common test declarations, skips, assertions and suppressions through source patterns.
+- Run `cupaudit init --cursor --git-hook` to add a Cursor project rule and an offline-first pre-commit check. The Cursor rule guides the agent and the Git hook checks staged changes. Use `cupaudit uninstall --cursor --git-hook` to remove them. `init --all` installs every integration.
+
 ## Publishing a release
 
-1. Run `npm test` and confirm all tests pass.
-2. Stage and commit the code changes with a Conventional Commit message.
-3. Run `npm version patch` for fixes, `npm version minor` for features or rules, or `npm version major` for breaking changes. This updates `package.json`, creates the Git tag, and requires a new npm version.
-4. Push the release commit with `git push` and wait for CI. Run `npm publish`, then push the release tag after npm confirms publication. `publishConfig` targets the public npm registry.
+Run `node scripts/pack-release.mjs` to build the same compact tarball used by CI. The build fetches a pinned esbuild version if needed. The installed CLI has no dependencies.
+
+1. Configure the npm trusted publisher for `ACatNight/cupaudit` and `release.yml`, or set the GitHub Actions secret `NPM_TOKEN` to a scoped npm publishing token if using token authentication.
+2. Run `npm test`, then commit the release changes. Run `npm version patch`, `minor`, or `major` as appropriate. Keep the tag and package version in sync.
+3. Push the release commit and wait for CI, then push its version tag. The publish workflow verifies the tag, runs tests, installs the packed CLI offline, and publishes that same tarball with provenance.
+4. Check the GitHub Actions run and the npm version page to confirm the published version and provenance.

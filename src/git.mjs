@@ -1,24 +1,27 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { hasRustTests } from "./adapters/rust.mjs";
 
 const TEST_OR_SNAP_PATTERN =
-  /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:test|spec)\.[cm]?[jt]sx?$|\.snap$|(?:^|\/)__tests__\/.*\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.py$)/i;
+  /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:test|spec)\.[cm]?[jt]sx?$|\.snap$|(?:^|\/)__tests__\/.*\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.py$|_test\.go$|(?:^|\/)tests\/.*\.rs$|_test\.rs$|(?:Test|Tests|Spec)\.(?:java|kt)$|(?:^|\/)src\/test\/.*\.(?:java|kt)$)/i;
 
 const SOURCE_OR_MANIFEST_PATTERN =
-  /(?:\.[cm]?[jt]sx?$|\.py$|\.go$|(?:^|\/)package\.json$|(?:^|\/)requirements[^/]*\.txt$|(?:^|\/)(?:vitest|jest)\.config\.[cm]?[jt]s$|(?:^|\/)(?:pytest\.ini|pyproject\.toml|setup\.cfg)$)/i;
+  /(?:\.[cm]?[jt]sx?$|\.py$|\.(?:go|rs|java|kt)$|(?:^|\/)(?:go\.mod|Cargo\.toml)$|(?:^|\/)package\.json$|(?:^|\/)requirements[^/]*\.txt$|(?:^|\/)(?:vitest|jest)\.config\.[cm]?[jt]s$|(?:^|\/)(?:pytest\.ini|pyproject\.toml|setup\.cfg)$)/i;
 
 const MAX_UNTRACKED_BYTES = 1024 * 1024; // 1 MB safety cap
 
-function runGit(args, cwd) {
+function runGit(args, cwd, { missing = false } = {}) {
   try {
     return execFileSync("git", args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
-  } catch {
-    return "";
+  } catch (error) {
+    if (missing && error.status === 1) return "";
+    const detail = error.stderr?.trim() || error.message;
+    throw new Error("Git " + args[0] + " failed: " + detail);
   }
 }
 
@@ -30,26 +33,46 @@ export function isSourceFile(filePath) {
   return SOURCE_OR_MANIFEST_PATTERN.test(filePath) && !isTestOrSnapFile(filePath);
 }
 
+export function repositoryRoot(cwd = process.cwd(), { required = false } = {}) {
+  try {
+    return runGit(["rev-parse", "--show-toplevel"], cwd).trimEnd();
+  } catch (error) {
+    if (required) throw error;
+    return cwd;
+  }
+}
+
 export function collectChangedFiles({
   cwd = process.cwd(),
   mode = "working",
   base = "main",
   includeSource = false,
 } = {}) {
-  let diffArgs;
-  if (mode === "staged") {
-    diffArgs = ["diff", "--cached", "--name-status"];
-  } else if (mode === "base") {
-    diffArgs = ["diff", "--name-status", `${base}...HEAD`];
-  } else {
-    diffArgs = ["diff", "--name-status", "HEAD"];
+  const head = runGit(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd, {
+    missing: mode !== "base",
+  }).trim();
+  let beforeRef = head;
+  let revisions = head ? [head] : [];
+  if (mode === "base") {
+    const baseRef = runGit(["rev-parse", "--verify", "--end-of-options", base + "^{commit}"], cwd).trim();
+    beforeRef = runGit(["merge-base", baseRef, head], cwd).trim();
+    revisions = [beforeRef, head];
   }
-
-  const raw = runGit([...diffArgs, "-z"], cwd);
+  const cached = mode === "staged" || !head ? ["--cached"] : [];
+  const raw = runGit(["diff", ...cached, "--name-status", "-z", ...revisions, "--"], cwd);
   const testFiles = [];
   const sourceFiles = [];
   const allChangedPaths = [];
   const seenPaths = new Set();
+
+  const classify = (entry, isTest, isSource) => {
+    const inlineRust = /\.rs$/i.test(entry.filePath) &&
+      (hasRustTests(entry.beforeSource) || hasRustTests(entry.afterSource));
+    if (isTest || inlineRust) {
+      testFiles.push(inlineRust && !isTest && entry.status === "D" ? { ...entry, status: "M" } : entry);
+    }
+    if (isSource) sourceFiles.push(entry);
+  };
 
   if (raw) {
     const fields = raw.split("\0");
@@ -58,6 +81,7 @@ export function collectChangedFiles({
       const oldPath = fields[index++];
       const filePath = status === "R" || status === "C" ? fields[index++] : oldPath;
       if (!filePath) continue;
+      if (status === "U") throw new Error("Unmerged Git path: " + filePath);
 
       seenPaths.add(filePath);
       allChangedPaths.push(filePath);
@@ -65,12 +89,11 @@ export function collectChangedFiles({
 
       const isTest = isTestOrSnapFile(filePath);
       const isSrc = includeSource && isSourceFile(filePath);
-      if (!isTest && !isSrc) continue;
+      if (!isTest && !isSrc && !/\.rs$/i.test(filePath)) continue;
 
       let beforeSource = "";
       if (status !== "A") {
-        const ref = mode === "base" ? base : "HEAD";
-        beforeSource = runGit(["show", `${ref}:${oldPath}`], cwd);
+        beforeSource = runGit(["show", beforeRef + ":" + oldPath], cwd);
       }
 
       let afterSource = "";
@@ -78,7 +101,7 @@ export function collectChangedFiles({
         if (mode === "staged") {
           afterSource = runGit(["show", `:${filePath}`], cwd);
         } else if (mode === "base") {
-          afterSource = runGit(["show", `HEAD:${filePath}`], cwd);
+          afterSource = runGit(["show", head + ":" + filePath], cwd);
         } else {
           const abs = path.resolve(cwd, filePath);
           afterSource = fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : "";
@@ -86,8 +109,7 @@ export function collectChangedFiles({
       }
 
       const entry = { filePath, status, beforeSource, afterSource };
-      if (isTest) testFiles.push(entry);
-      else if (isSrc) sourceFiles.push(entry);
+      classify(entry, isTest, isSrc);
     }
   }
 
@@ -105,7 +127,7 @@ export function collectChangedFiles({
 
         const isTest = isTestOrSnapFile(clean);
         const isSrc = includeSource && isSourceFile(clean);
-        if (!isTest && !isSrc) continue;
+        if (!isTest && !isSrc && !/\.rs$/i.test(clean)) continue;
 
         const abs = path.resolve(cwd, clean);
         if (!fs.existsSync(abs)) continue;
@@ -118,11 +140,10 @@ export function collectChangedFiles({
           beforeSource: "",
           afterSource: fs.readFileSync(abs, "utf8"),
         };
-        if (isTest) testFiles.push(entry);
-        else if (isSrc) sourceFiles.push(entry);
+        classify(entry, isTest, isSrc);
       }
     }
   }
 
-  return { testFiles, sourceFiles, allChangedPaths };
+  return { cwd, testFiles, sourceFiles, allChangedPaths };
 }

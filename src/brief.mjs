@@ -6,6 +6,8 @@
  *   3. Protected Tests & Forbidden Edits (verified automatically during `cupaudit` checks!)
  */
 import fs from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import readline from "node:readline";
 import { isTestOrSnapFile } from "./git.mjs";
@@ -37,115 +39,154 @@ export function getBriefPaths(cwd = process.cwd()) {
   };
 }
 
-export function formatBriefPrompt(brief) {
-  const lines = [
-    `## 3-Minute Boundary Brief (enforced by cupaudit)`,
-    `Task: ${brief.task}`,
-    ``,
-    `Before writing or refactoring any code, obey these non-negotiable boundaries:`,
-    `1. State & Concurrency: ${brief.boundaries.stateOwnership}`,
-    `2. Failure & Cleanup Path: ${brief.boundaries.failurePath}`,
-  ];
+const DEFAULT_FAILURE = "Handle errors, timeouts and retries explicitly. Release locks and transient state on every exit path.";
+const normalizePath = (name) => path.posix.normalize(name.replace(/\\/g, "/"));
 
-  if (brief.boundaries.protectedTests.length > 0) {
-    lines.push(
-      `3. Protected Tests (file changes require human review; preserve named tests): ${brief.boundaries.protectedTests.join(", ")}`
-    );
-  } else {
-    lines.push(
-      `3. Test Integrity: Do NOT add .skip/.only, drop assertions, weaken matchers, or mock the module under test.`
-    );
+function projectFile(cwd, rel) {
+  if (rel === "." || rel === ".." || rel.startsWith("../") || path.isAbsolute(rel) ||
+      /^[a-z]:/i.test(rel)) return null;
+  try {
+    const file = fs.realpathSync(path.join(cwd, rel));
+    const local = path.relative(fs.realpathSync(cwd), file);
+    return (local && local !== ".." && !local.startsWith(".." + path.sep) &&
+      !path.isAbsolute(local) && fs.statSync(file).isFile()) ? file : null;
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes(error.code)) return null;
+    throw error;
   }
-
-  if (brief.boundaries.forbiddenChanges.length > 0) {
-    lines.push(
-      `4. Do NOT modify these protected paths/files: ${brief.boundaries.forbiddenChanges.join(", ")}`
-    );
-  }
-
-  lines.push(
-    ``,
-    `When finished, run \`npx cupaudit --check-source\` and fix any violations instead of suppressing warnings or bypassing Git hooks.`
-  );
-
-  return lines.join("\n");
 }
 
-function formatBriefMarkdown(brief) {
+function fileHash(cwd, rel, mode = "working") {
+  let data;
+  if (mode === "working") {
+    const file = projectFile(cwd, rel);
+    if (!file) return null;
+    data = fs.readFileSync(file);
+  } else {
+    try {
+      data = execFileSync("git", ["show", (mode === "staged" ? ":" : "HEAD:") + rel], {
+        cwd, stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch (error) {
+      if (error.status === 128) return null;
+      throw error;
+    }
+  }
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function parseMaxFiles(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const count = Number(value);
+  if (!/^\d+$/.test(String(value)) || !Number.isSafeInteger(count) || count < 1) {
+    throw new Error("--max-files requires a positive integer");
+  }
+  return count;
+}
+
+export function formatBriefPrompt(brief) {
+  const { protectedTests, forbiddenChanges, maxFiles, failurePath, stateOwnership } = brief.boundaries;
   return [
-    `# 3-Minute Boundary Brief`,
-    ``,
-    `- **Task**: ${brief.task}`,
-    `- **Created**: ${brief.createdAt}`,
-    ``,
-    `## 1. State & Concurrency`,
-    `${brief.boundaries.stateOwnership}`,
-    ``,
-    `## 2. Failure & Cleanup Path`,
-    `${brief.boundaries.failurePath}`,
-    ``,
-    `## 3. Protected Tests`,
-    brief.boundaries.protectedTests.length > 0
-      ? brief.boundaries.protectedTests.map((t) => `- \`${t}\``).join("\n")
-      : `- All existing regression tests`,
-    ``,
-    `## 4. Forbidden Paths`,
-    brief.boundaries.forbiddenChanges.length > 0
-      ? brief.boundaries.forbiddenChanges.map((p) => `- \`${p}\``).join("\n")
-      : `- None specified`,
-    ``,
-    `---`,
-    ``,
-    `## Copy-Paste Prompt for Claude Code / OpenAI Codex`,
-    ``,
-    "```text",
-    formatBriefPrompt(brief),
-    "```",
-    ``,
+    "## 3-Minute Boundary Brief (enforced by cupaudit)",
+    "Task: " + brief.task,
+    "",
+    "1. Lock the Judge. Preserve " + (protectedTests.join(", ") || "existing regression tests") + ".",
+    "2. Lock the Blast Radius. Forbidden paths: " + (forbiddenChanges.join(", ") || "none") +
+      ". Changed file limit: " + (maxFiles ?? "none") + ".",
+    "3. Lock the Failure Path. " + failurePath,
+    "State & Concurrency: " + stateOwnership,
+    "",
+    "When finished, run npx cupaudit --check-source and resolve findings before merging.",
   ].join("\n");
+}
+
+function writeBrief(cwd, brief) {
+  const { dir, jsonPath, mdPath } = getBriefPaths(cwd);
+  fs.mkdirSync(dir, { recursive: true });
+  const prompt = formatBriefPrompt(brief);
+  fs.writeFileSync(mdPath, prompt + "\n", "utf8");
+  const temporary = jsonPath + "." + process.pid + ".tmp";
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(brief, null, 2) + "\n", "utf8");
+    fs.renameSync(temporary, jsonPath);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+  return prompt;
 }
 
 export function saveBrief({
   cwd = process.cwd(),
   task = "Untitled task",
   stateOwnership = "Guard concurrent actions and ignore stale responses.",
-  failurePath = "Always unlock buttons/state in a finally block on error or timeout.",
+  failurePath = DEFAULT_FAILURE,
   protectedTests = [],
   forbiddenChanges = [],
+  maxFiles,
 } = {}) {
-  const { dir, jsonPath, mdPath } = getBriefPaths(cwd);
-  fs.mkdirSync(dir, { recursive: true });
-
+  const selectors = parseCsvList(protectedTests);
+  const protectedFileHashes = Object.create(null);
+  for (const selector of selectors) {
+    const rel = normalizePath(selector);
+    if (!isTestOrSnapFile(rel)) continue;
+    const hash = fileHash(cwd, rel);
+    if (hash) protectedFileHashes[rel] = hash;
+  }
   const brief = {
-    version: 1,
+    version: 2,
     task: String(task).trim() || "Untitled task",
     createdAt: new Date().toISOString(),
     boundaries: {
       stateOwnership: String(stateOwnership).trim(),
       failurePath: String(failurePath).trim(),
-      protectedTests: parseCsvList(protectedTests),
+      protectedTests: selectors,
+      protectedFileHashes,
+      maxFiles: parseMaxFiles(maxFiles),
       forbiddenChanges: parseCsvList(forbiddenChanges),
     },
   };
 
-  fs.writeFileSync(jsonPath, JSON.stringify(brief, null, 2) + "\n", "utf8");
-  fs.writeFileSync(mdPath, formatBriefMarkdown(brief), "utf8");
+  const prompt = writeBrief(cwd, brief);
 
   return {
     brief,
-    prompt: formatBriefPrompt(brief),
+    prompt,
     files: [path.join(BRIEF_DIR, BRIEF_JSON), path.join(BRIEF_DIR, BRIEF_MD)],
   };
 }
 
 export function loadActiveBrief(cwd = process.cwd()) {
   const { jsonPath } = getBriefPaths(cwd);
-  if (!fs.existsSync(jsonPath)) return null;
   try {
-    return JSON.parse(fs.readFileSync(jsonPath, "utf8"));
-  } catch {
-    return null;
+    const brief = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+    const boundaries = brief?.boundaries;
+    const hashes = boundaries?.protectedFileHashes;
+    const validList = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+    if (![1, 2].includes(brief?.version) || typeof brief.task !== "string" ||
+        !validList(boundaries?.protectedTests) || !validList(boundaries?.forbiddenChanges) ||
+        (brief.version === 2 && (!hashes || typeof hashes !== "object" || Array.isArray(hashes) ||
+          !Object.values(hashes).every((hash) => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)) ||
+          (boundaries.maxFiles !== null &&
+            (!Number.isSafeInteger(boundaries.maxFiles) || boundaries.maxFiles < 1))))) {
+      throw new Error("Invalid Brief version or boundaries");
+    }
+    return brief;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw new Error("Invalid .cupaudit/brief.json: " + error.message);
   }
+}
+
+export function approveProtectedFile(cwd, target, mode) {
+  const brief = loadActiveBrief(cwd);
+  const file = normalizePath(target);
+  const hashes = brief?.boundaries?.protectedFileHashes;
+  if (!hashes || !Object.hasOwn(hashes, file)) throw new Error("File is not SHA-256 locked: " + file);
+  const hash = fileHash(cwd, file, mode);
+  if (!hash) throw new Error("Protected file is missing: " + file);
+  hashes[file] = hash;
+  writeBrief(cwd, brief);
+  return file;
 }
 
 export function clearBrief(cwd = process.cwd()) {
@@ -163,13 +204,34 @@ export function clearBrief(cwd = process.cwd()) {
 /**
  * Closed-loop verification: checks changed files & test findings against the active 3-Minute Brief.
  */
-export function evaluateBriefContract({ brief, allChangedPaths = [], testFindings = [] }) {
+export function evaluateBriefContract({ cwd = process.cwd(), mode, brief, allChangedPaths = [], testFindings = [] }) {
   const findings = [];
   if (!brief || !brief.boundaries) return findings;
 
+  const hashes = brief.boundaries.protectedFileHashes ?? {};
+  for (const [filePath, hash] of Object.entries(hashes)) {
+    if (fileHash(cwd, filePath, mode) === hash) continue;
+    findings.push({
+      rule: "BRIEF_PROTECTED_FILE_TAMPERED",
+      severity: "error",
+      filePath,
+      message: "Protected test content changed or is missing. Restore it or approve its fingerprint after review.",
+    });
+  }
+  const changed = new Set(allChangedPaths.map(normalizePath));
+  const count = [...changed].filter((file) => !file.startsWith(BRIEF_DIR + "/")).length;
+  if (brief.boundaries.maxFiles && count > brief.boundaries.maxFiles) {
+    findings.push({
+      rule: "BRIEF_BLAST_RADIUS_EXCEEDED",
+      severity: "error",
+      filePath: BRIEF_DIR + "/" + BRIEF_JSON,
+      message: count + " files changed. The Brief permits " + brief.boundaries.maxFiles + ".",
+    });
+  }
+
   // 1. Forbidden paths touched
   const forbidden = brief.boundaries.forbiddenChanges || [];
-  for (const changedPath of allChangedPaths) {
+  for (const changedPath of changed) {
     const normChanged = changedPath.replace(/\\/g, "/");
     for (const pattern of forbidden) {
       const normPat = pattern.replace(/\\/g, "/").replace(/\/$/, "");
@@ -189,6 +251,7 @@ export function evaluateBriefContract({ brief, allChangedPaths = [], testFinding
   const protectedNames = [];
   for (const selector of brief.boundaries.protectedTests ?? []) {
     const filePath = path.posix.normalize(selector.replace(/\\/g, "/"));
+    if (Object.hasOwn(hashes, filePath)) continue;
     if (/[\\/]/.test(selector) || isTestOrSnapFile(filePath)) {
       protectedPaths.add(filePath);
     } else {
@@ -197,7 +260,7 @@ export function evaluateBriefContract({ brief, allChangedPaths = [], testFinding
   }
 
   const blockedPaths = new Set();
-  for (const changedPath of allChangedPaths) {
+  for (const changedPath of changed) {
     if (!protectedPaths.has(changedPath) || blockedPaths.has(changedPath)) continue;
     blockedPaths.add(changedPath);
     findings.push({
@@ -238,14 +301,15 @@ export async function runInteractiveBrief({ cwd = process.cwd(), initialTask = "
   try {
     const task = initialTask || (await ask("Task name (e.g. Checkout double-submit guard): "));
     const stateOwnership =
-      (await ask("1/4 State & concurrency rule [Enter for default]: ")) ||
+      (await ask("State & concurrency rule [Enter for default]: ")) ||
       "Guard concurrent actions and ignore stale responses.";
     const failurePath =
-      (await ask("2/4 Failure & cleanup path [Enter for default]: ")) ||
-      "Always unlock buttons/state in a finally block on error or timeout.";
-    const protectRaw = await ask("3/4 Protected test file/name(s) (comma-separated, optional): ");
-    const forbidRaw = await ask("4/4 Forbidden file/folder(s) AI must NOT touch (comma-separated, optional): ");
+      (await ask("Lock the Failure Path. Failure & cleanup path [Enter for default]: ")) ||
+      DEFAULT_FAILURE;
+    const protectRaw = await ask("Lock the Judge. Protected test file/name(s) (comma-separated, optional): ");
+    const forbidRaw = await ask("Lock the Blast Radius. Forbidden file/folder(s) AI must NOT touch (comma-separated, optional): ");
 
+    const maxFiles = await ask("Maximum changed files [Enter for no limit]: ");
     return saveBrief({
       cwd,
       task: task || "Untitled task",
@@ -253,6 +317,7 @@ export async function runInteractiveBrief({ cwd = process.cwd(), initialTask = "
       failurePath,
       protectedTests: protectRaw,
       forbiddenChanges: forbidRaw,
+      maxFiles,
     });
   } finally {
     rl.close();
