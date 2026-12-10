@@ -28,7 +28,7 @@ const WEAK_MATCHERS = [
   "anything",
 ];
 
-export function stripJsCommentsAndStrings(source) {
+export function stripJsCommentsAndStrings(source, onLineComment) {
   let out = "";
   let i = 0;
   const len = source.length;
@@ -38,6 +38,10 @@ export function stripJsCommentsAndStrings(source) {
     const next = source[i + 1];
 
     if (ch === "/" && next === "/") {
+      if (onLineComment) {
+        const end = source.indexOf("\n", i);
+        onLineComment(i, source.slice(i + 2, end < 0 ? source.length : end));
+      }
       while (i < len && source[i] !== "\n") {
         out += " ";
         i++;

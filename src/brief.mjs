@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { isTestOrSnapFile } from "./git.mjs";
 
 const BRIEF_DIR = ".cupaudit";
 const BRIEF_JSON = "brief.json";
@@ -48,7 +49,7 @@ export function formatBriefPrompt(brief) {
 
   if (brief.boundaries.protectedTests.length > 0) {
     lines.push(
-      `3. Protected Tests (DO NOT skip, delete, weaken, or self-mock): ${brief.boundaries.protectedTests.join(", ")}`
+      `3. Protected Tests (file changes require human review; preserve named tests): ${brief.boundaries.protectedTests.join(", ")}`
     );
   } else {
     lines.push(
@@ -184,23 +185,41 @@ export function evaluateBriefContract({ brief, allChangedPaths = [], testFinding
     }
   }
 
-  // 2. Protected tests regressed
-  const protectedTests = brief.boundaries.protectedTests || [];
-  if (protectedTests.length > 0 && testFindings.length > 0) {
-    for (const tf of testFindings) {
-      if (tf.severity !== "error") continue;
-      const haystack = `${tf.filePath} ${tf.message}`.toLowerCase();
-      for (const prot of protectedTests) {
-        if (haystack.includes(prot.toLowerCase())) {
-          findings.push({
-            rule: "BRIEF_PROTECTED_TEST_VIOLATED",
-            severity: "error",
-            filePath: tf.filePath,
-            message: `Violated protected test "${prot}" from your 3-Minute Brief ("${brief.task}"): ${tf.rule}.`,
-          });
-        }
-      }
+  const protectedPaths = new Set();
+  const protectedNames = [];
+  for (const selector of brief.boundaries.protectedTests ?? []) {
+    const filePath = path.posix.normalize(selector.replace(/\\/g, "/"));
+    if (/[\\/]/.test(selector) || isTestOrSnapFile(filePath)) {
+      protectedPaths.add(filePath);
+    } else {
+      protectedNames.push(selector.toLowerCase());
     }
+  }
+
+  const blockedPaths = new Set();
+  for (const changedPath of allChangedPaths) {
+    if (!protectedPaths.has(changedPath) || blockedPaths.has(changedPath)) continue;
+    blockedPaths.add(changedPath);
+    findings.push({
+      rule: "BRIEF_PROTECTED_TEST_VIOLATED",
+      severity: "error",
+      filePath: changedPath,
+      message: 'Protected test file changed. Review its diff and update the brief if the change is intentional.',
+    });
+  }
+
+  for (const finding of testFindings) {
+    if (finding.severity !== "error" || blockedPaths.has(finding.filePath)) continue;
+    const details = (finding.filePath + " " + finding.message).toLowerCase();
+    const name = protectedNames.find((selector) => details.includes(selector));
+    if (name === undefined) continue;
+    findings.push({
+      rule: "BRIEF_PROTECTED_TEST_VIOLATED",
+      severity: "error",
+      filePath: finding.filePath,
+      line: finding.line,
+      message: 'Violated protected test "' + name + '": ' + finding.rule + ".",
+    });
   }
 
   return findings;

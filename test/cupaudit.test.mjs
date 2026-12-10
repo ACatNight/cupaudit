@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 
 import { evaluateFileChange } from "../src/analyzer.mjs";
 import { evaluateSourceGuards } from "../src/source-guard.mjs";
+import { applyIgnores, collectIgnores } from "../src/ignores.mjs";
 import { runInit } from "../src/init.mjs";
 
 const CLI_PATH = path.resolve(process.cwd(), "bin/cupaudit.mjs");
@@ -343,6 +344,52 @@ describe("cupaudit init (Claude Code + OpenAI Codex + GitHub Actions) & Shell Gu
 });
 
 describe("3-Minute Rule (cupaudit brief) Closed-Loop Contract", () => {
+  it("blocks any change to a protected test path and preserves named-test checks", () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "cupaudit-protected-"));
+    const git = (...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
+    const cli = (...args) => spawnSync(process.execPath, [CLI_PATH, ...args], { cwd, encoding: "utf8" });
+    const write = (file, text) => fs.writeFileSync(path.join(cwd, file), text);
+    const protectedPath = "tests/订单.test.ts";
+    const original = 'it("blocks double submit", () => { expect(send()).toBe(1); });\n';
+    try {
+      git("init", "-q");
+      fs.mkdirSync(path.join(cwd, "tests"));
+      write(protectedPath, original);
+      write("order.ts", "export const version = 1;\n");
+      git("add", ".");
+      git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "fixture");
+
+      assert.equal(cli("brief", "Refactor checkout", "--protect", ".\\tests\\订单.test.ts").status, 0);
+      write("order.ts", "export const version = 2;\n");
+      assert.equal(cli("--json").status, 0);
+
+      write(protectedPath, original.replace("toBe(1)", "toBe(2)") + "// allow-test-change: intentional\n");
+      const changed = cli("--hook", "--json");
+      assert.equal(changed.status, 2);
+      assert.deepEqual(JSON.parse(changed.stdout).findings.map(({ rule, filePath }) => [rule, filePath]), [
+        ["BRIEF_PROTECTED_TEST_VIOLATED", protectedPath],
+      ]);
+
+      write(protectedPath, original);
+      git("mv", protectedPath, "tests/renamed.test.ts");
+      const renamed = cli("--staged", "--json");
+      assert.equal(renamed.status, 1);
+      assert.deepEqual(JSON.parse(renamed.stdout).findings.map(({ rule, filePath }) => [rule, filePath]), [
+        ["BRIEF_PROTECTED_TEST_VIOLATED", protectedPath],
+      ]);
+
+      git("mv", "tests/renamed.test.ts", protectedPath);
+      assert.equal(cli("brief", "Refactor checkout", "--protect", "blocks double submit").status, 0);
+      write(protectedPath, original.replace("expect(send()).toBe(1);", "send();"));
+      const named = cli("--json");
+      assert.equal(named.status, 1);
+      assert.ok(JSON.parse(named.stdout).findings.some(({ rule }) => rule === "BRIEF_PROTECTED_TEST_VIOLATED"));
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("generates .cupaudit/brief.json + prompt and blocks forbidden edits & protected test regressions", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cupaudit-brief-"));
 
@@ -358,7 +405,7 @@ describe("3-Minute Rule (cupaudit brief) Closed-Loop Contract", () => {
         "--failure",
         "Unlock submit button in finally block on 500 or timeout",
         "--protect",
-        "order.test.ts,blocks double submit",
+        "src/order.test.ts,blocks double submit",
         "--forbid",
         "src/auth.ts,config/",
       ],
@@ -754,6 +801,50 @@ describe("v1.2 diff diagnostics", () => {
     }).map(({ rule, line }) => [rule, line]), [["NEW_DEPENDENCY_ADDED", 3]]);
   });
 
+  it("warns when finally stays but the matching unlock is removed", () => {
+    const beforeSource = [
+      "async function save() {",
+      "  if (isSubmitting) return;",
+      "  setSubmitting(true);",
+      "  try { await submit(); } finally {",
+      "    setSubmitting(false);",
+      "  }",
+      "}",
+    ].join("\n");
+    const check = (afterSource, baseline = beforeSource) => evaluateSourceGuards({
+      filePath: "save.ts", beforeSource: baseline, afterSource,
+    });
+    for (const replacement of ["", "// setSubmitting(false);", "setLoading(false);"]) {
+      const after = beforeSource.replace("setSubmitting(false);", replacement);
+      assert.deepEqual(check(after).map(({ rule, severity, line }) => [rule, severity, line]), [
+        ["MISSING_FINALLY_UNLOCK", "warn", 4],
+      ]);
+      assert.deepEqual(check(after + "\n// unrelated change", after), []);
+    }
+    assert.deepEqual(check(beforeSource.replace("setSubmitting(false)", "setSubmitting( false )")), []);
+  });
+
+  it("warns when a matching early return is removed while the submit lock remains", () => {
+    const beforeSource = [
+      "// submit handler",
+      "const save = async () => {",
+      "  if (isSubmitting) { return; }",
+      "  if (!valid) return;",
+      "  setSubmitting(true);",
+      "  try { await submit(); } finally { setSubmitting(false); }",
+      "};",
+    ].join("\n");
+    const check = (afterSource) => evaluateSourceGuards({
+      filePath: "save.ts", beforeSource, afterSource,
+    });
+    assert.deepEqual(check(beforeSource.replace("  if (isSubmitting) { return; }\n", ""))
+      .map(({ rule, severity, line }) => [rule, severity, line]), [
+      ["DUPLICATE_SUBMIT_GUARD_REMOVED", "warn", 2],
+    ]);
+    assert.deepEqual(check(beforeSource.replace("  if (!valid) return;\n", "")), []);
+    assert.deepEqual(check(beforeSource.replace("if (isSubmitting) { return; }", "if ( isSubmitting ) return;")), []);
+  });
+
   it("locates multiline swallowed errors and async locks", () => {
     const before = "async function save() {\n  try { await saveOrder(); } catch (err) {\n    report(err);\n  }\n}";
     const after = before.replace("  try", "  button.disabled = true;\n  try").replace("    report(err);", "    // no report");
@@ -764,6 +855,49 @@ describe("v1.2 diff diagnostics", () => {
       filePath: "save.py", beforeSource: "try:\n    save()\nexcept:\n    raise",
       afterSource: "try:\n    save()\nexcept:\n    # ignore\n    pass",
     }).map(({ rule, line }) => [rule, line]), [["SILENT_ERROR_SWALLOWED", 3]]);
+  });
+
+  it("applies rule configuration to findings and hook exit codes", () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "cupaudit-config-"));
+    const write = (file, value) => fs.writeFileSync(path.join(cwd, file), value);
+    const cli = (...args) => spawnSync(process.execPath, [CLI_PATH, "--check-source", ...args], {
+      cwd, encoding: "utf8",
+    });
+    const configure = (value) => write(".cupauditrc", JSON.stringify(value));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd });
+      fs.mkdirSync(path.join(cwd, "legacy"));
+      write("legacy/save.js", "try { save(); } catch {}\n");
+      write("legacy/save.py", "try:\n    save()\nexcept Exception:\n    pass\n");
+      configure({
+        rules: { SILENT_ERROR_SWALLOWED: "error" },
+        overrides: [
+          { files: ["legacy/**/*"], rules: { SILENT_ERROR_SWALLOWED: "off" } },
+          { files: ["legacy/**/*.js"], language: "js", rules: { SILENT_ERROR_SWALLOWED: "warn" } },
+        ],
+        hookWarnings: true,
+      });
+      const warning = cli("--hook");
+      assert.equal(warning.status, 0);
+      assert.match(warning.stdout, /SILENT_ERROR_SWALLOWED/);
+      assert.equal(warning.stderr, "");
+      const report = JSON.parse(cli("--json").stdout);
+      assert.deepEqual(report.findings.map(({ filePath, severity }) => [filePath, severity]), [
+        ["legacy/save.js", "warn"],
+      ]);
+
+      configure({ rules: { SILENT_ERROR_SWALLOWED: "error" } });
+      const blocked = cli("--hook", "--json");
+      assert.equal(blocked.status, 2);
+      assert.equal(JSON.parse(blocked.stdout).errors, 2);
+
+      configure({ rules: { SILENT_ERROR_SWALLOWED: "block" } });
+      const invalid = cli("--hook");
+      assert.equal(invalid.status, 2);
+      assert.match(invalid.stderr, /invalid \.cupauditrc/);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   it("reports a CLI warning with a zero exit and blocks a new test script bypass", () => {
@@ -801,5 +935,67 @@ describe("v1.2 diff diagnostics", () => {
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Scoped ignores and rule explanations", () => {
+  it("suppresses only the selected rule and range and records the reason", () => {
+    const filePath = "src/save.ts";
+    const afterSource = [
+      "// cupaudit:ignore-next-line SILENT_ERROR_SWALLOWED -- optional notification",
+      "try { notify(); } catch {}",
+      "try { persist(); } catch {}",
+      "// cupaudit:ignore-start SILENT_ERROR_SWALLOWED -- legacy cleanup",
+      "try { clean(); } catch {}",
+      "// cupaudit:ignore-end SILENT_ERROR_SWALLOWED",
+      "try { submit(); } catch {}",
+    ].join("\r\n");
+    const ignores = collectIgnores({ filePath, afterSource });
+    const finding = (line, rule = "SILENT_ERROR_SWALLOWED") => ({ filePath, line, rule });
+    const unrelated = finding(2, "QA_SUPPRESSION_ADDED");
+    const aggregate = { ...finding(5), lines: [5, 7] };
+    assert.deepEqual(applyIgnores([finding(2), finding(3), finding(5), finding(7), unrelated, aggregate], ignores),
+      [finding(3), finding(7), unrelated, aggregate]);
+    assert.deepEqual(ignores.map(({ line, reason, hits }) => [line, reason, hits]), [
+      [1, "optional notification", 1], [4, "legacy cleanup", 1],
+    ]);
+  });
+
+  it("keeps a grouped catch finding when its second occurrence is outside the exception", () => {
+    const filePath = "src/save.ts";
+    const afterSource = [
+      "// cupaudit:ignore-next-line SILENT_ERROR_SWALLOWED -- optional notification",
+      "try { notify(); } catch {}",
+      "try { save(); } catch {}",
+    ].join("\n");
+    const findings = evaluateSourceGuards({ filePath, afterSource });
+    assert.deepEqual(findings[0].lines, [2, 3]);
+    const ignores = collectIgnores({ filePath, afterSource });
+    assert.deepEqual(applyIgnores(findings, ignores), findings);
+    assert.equal(ignores[0].hits, 0);
+  });
+
+  it("requires reasons and paired ends and ignores directives inside strings", () => {
+    const filePath = "src/save.py";
+    const afterSource = [
+      '"""',
+      "# cupaudit:ignore-next-line SILENT_ERROR_SWALLOWED -- just documentation",
+      '"""',
+      "# cupaudit:ignore-next-line SILENT_ERROR_SWALLOWED",
+      "# cupaudit:ignore-start SILENT_ERROR_SWALLOWED -- no closing directive",
+      "# cupaudit:ignore-next-line BRIEF_FORBIDDEN_TOUCHED -- outside scope",
+      "# cupaudit:ignore-next-line SILENT_ERROR_SWALLOWED -- optional notification",
+      "except: pass",
+    ].join("\n");
+    const ignores = collectIgnores({ filePath, afterSource });
+    assert.deepEqual(ignores.map(({ line, startLine, hits }) => [line, startLine, hits]), [[7, 8, 0]]);
+  });
+
+  it("explains known rules and rejects unknown rules", () => {
+    const explain = (rule) => spawnSync(process.execPath, [CLI_PATH, "--explain", rule], { encoding: "utf8" });
+    const known = explain("MISSING_FINALLY_UNLOCK");
+    assert.equal(known.status, 0);
+    assert.match(known.stdout, /Release the same lock in finally/);
+    assert.equal(explain("NOT_A_RULE").status, 1);
   });
 });

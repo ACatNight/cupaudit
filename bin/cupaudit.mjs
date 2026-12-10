@@ -4,6 +4,9 @@ import { fileURLToPath } from "node:url";
 import { collectChangedFiles } from "../src/git.mjs";
 import { evaluateFileChange } from "../src/analyzer.mjs";
 import { evaluateSourceGuards } from "../src/source-guard.mjs";
+import { applyRuleConfig, loadConfig } from "../src/config.mjs";
+import { applyIgnores, collectIgnores } from "../src/ignores.mjs";
+import { RULES } from "../src/rules.mjs";
 import { runInit } from "../src/init.mjs";
 import {
   clearBrief,
@@ -27,6 +30,7 @@ function parseArgs(argv) {
     mode: "working",
     base: "main",
     json: false,
+    explain: null,
     hookMode: false,
     checkSource: false,
     initClaude: false,
@@ -55,6 +59,9 @@ function parseArgs(argv) {
       opts.mode = "base";
       opts.base = argv[++i];
     } else if (arg === "--json") opts.json = true;
+    else if (arg === "--explain") {
+      opts.explain = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : "";
+    }
     else if (arg === "--hook" || arg === "--claude-hook") opts.hookMode = true;
     else if (arg === "--check-source") opts.checkSource = true;
     else if (arg === "--claude") opts.initClaude = true;
@@ -101,7 +108,7 @@ Usage:
 Brief Options (3-Minute Rule):
   --state <rule>    State ownership / concurrency invariant
   --failure <rule>  Failure, timeout & button-unlock cleanup rule
-  --protect <list>  Protected test file(s) or test name(s) (comma-separated)
+  --protect <list>  Lock repo-relative test files or protect named tests (comma-separated)
   --forbid <list>   Forbidden file/folder path(s) AI must NOT edit (comma-separated)
   --clear           Remove the active .cupaudit/brief.json contract
 
@@ -109,9 +116,10 @@ Check Options (30-Second Rule):
   --staged          Check staged files (for git pre-commit hooks)
   --base <branch>   Check branch diff against <branch>...HEAD (for PR / CI)
   --check-source    Also check source & manifest diffs (QA suppressions, secrets, empty catch, finally unlock, new deps)
-  --hook            Exit with code 2 on errors & silent exit 0 on pass (Claude Code + Codex Stop/PostToolUse)
+  --hook            Exit with code 2 on errors & exit 0 on pass (silent by default)
   --claude-hook     Alias for --hook
-  --json            Output machine-readable JSON
+  --json            Output machine-readable JSON, including scoped ignores
+  --explain RULE_ID Explain a rule and how to address it
 
 Init Options:
   --claude          Generate .claude/settings.json & shell safety hook
@@ -126,6 +134,17 @@ async function main() {
 
   if (opts.help) {
     printHelp();
+    process.exit(0);
+  }
+
+  if (opts.explain !== null) {
+    if (!Object.hasOwn(RULES, opts.explain)) {
+      console.error("Usage: cupaudit --explain RULE_ID");
+      console.error("Available rules: " + Object.keys(RULES).join(", "));
+      process.exit(1);
+    }
+    const [trigger, guidance] = RULES[opts.explain];
+    console.log(opts.explain + "\n" + trigger + "\n" + guidance);
     process.exit(0);
   }
 
@@ -190,6 +209,14 @@ async function main() {
     process.exit(0);
   }
 
+  let config;
+  try {
+    config = loadConfig(process.cwd());
+  } catch (error) {
+    console.error("cupaudit: invalid .cupauditrc: " + error.message);
+    process.exit(opts.hookMode ? 2 : 1);
+  }
+
   const { testFiles, sourceFiles, allChangedPaths } = collectChangedFiles({
     cwd: process.cwd(),
     mode: opts.mode,
@@ -212,7 +239,9 @@ async function main() {
     ? evaluateBriefContract({ brief: activeBrief, allChangedPaths, testFindings })
     : [];
 
-  const allFindings = [...testFindings, ...sourceFindings, ...briefFindings];
+  const ignores = [...testFiles, ...sourceFiles].flatMap(collectIgnores);
+  const configured = applyRuleConfig([...testFindings, ...sourceFindings], config);
+  const allFindings = applyIgnores(configured, ignores).concat(briefFindings);
   const errors = allFindings.filter((f) => f.severity === "error");
   const warnings = allFindings.filter((f) => f.severity === "warn");
 
@@ -226,6 +255,7 @@ async function main() {
           errors: errors.length,
           warnings: warnings.length,
           findings: allFindings,
+          ignores,
         },
         null,
         2
@@ -238,10 +268,10 @@ async function main() {
         `${GREEN}✓ cupaudit passed${RESET} ${DIM}(${testFiles.length} test file(s), ${sourceFiles.length} source/manifest file(s) scanned${briefTag})${RESET}`
       );
     }
-  } else if (opts.hookMode && errors.length === 0) {
+  } else if (opts.hookMode && errors.length === 0 && !config.hookWarnings) {
     process.exit(0);
   } else {
-    const out = opts.hookMode ? console.error : console.log;
+    const out = opts.hookMode && errors.length > 0 ? console.error : console.log;
     out(`\n${BOLD}${RED}🚨 cupaudit: Silent test or code regression detected!${RESET}`);
     out(
       `${DIM}Scanned ${testFiles.length} test file(s) & ${sourceFiles.length} source/manifest file(s) in '${opts.mode}' mode:${RESET}\n`
@@ -263,6 +293,11 @@ async function main() {
     out(
       `\n${DIM}Intentional change? Add '// allow-test-change: <reason>' (JS/TS) or '# allow-test-change: <reason>' (Python).${RESET}\n`
     );
+  }
+
+  if (!opts.json && !opts.hookMode && ignores.length > 0) {
+    const suppressed = ignores.reduce((total, ignore) => total + ignore.hits, 0);
+    console.log("Scoped ignores: " + ignores.length + " directive(s), " + suppressed + " finding(s) suppressed. Use --json for reasons.");
   }
 
   if (errors.length > 0) {

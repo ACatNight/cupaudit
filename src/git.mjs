@@ -45,23 +45,23 @@ export function collectChangedFiles({
     diffArgs = ["diff", "--name-status", "HEAD"];
   }
 
-  const raw = runGit(diffArgs, cwd).trim();
+  const raw = runGit([...diffArgs, "-z"], cwd);
   const testFiles = [];
   const sourceFiles = [];
   const allChangedPaths = [];
   const seenPaths = new Set();
 
   if (raw) {
-    for (const line of raw.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const parts = line.split("\t");
-      const status = parts[0].trim()[0];
-      const filePath = status === "R" ? parts[2] : parts[1];
-      const oldPath = parts[1];
+    const fields = raw.split("\0");
+    for (let index = 0; index < fields.length - 1;) {
+      const status = fields[index++][0];
+      const oldPath = fields[index++];
+      const filePath = status === "R" || status === "C" ? fields[index++] : oldPath;
       if (!filePath) continue;
 
       seenPaths.add(filePath);
       allChangedPaths.push(filePath);
+      if (status === "R") allChangedPaths.push(oldPath);
 
       const isTest = isTestOrSnapFile(filePath);
       const isSrc = includeSource && isSourceFile(filePath);
@@ -93,10 +93,9 @@ export function collectChangedFiles({
 
   // In working mode, also include newly created untracked files (excluding .gitignore & .cupaudit/)
   if (mode === "working") {
-    const untrackedRaw = runGit(["ls-files", "--others", "--exclude-standard"], cwd).trim();
+    const untrackedRaw = runGit(["ls-files", "--others", "--exclude-standard", "-z"], cwd);
     if (untrackedRaw) {
-      for (const filePath of untrackedRaw.split(/\r?\n/)) {
-        const clean = filePath.trim();
+      for (const clean of untrackedRaw.split("\0")) {
         if (!clean || seenPaths.has(clean)) continue;
         if (clean.startsWith(".cupaudit/") || clean.startsWith(".codex/") || clean.startsWith(".claude/")) {
           continue;

@@ -44,7 +44,7 @@ export function filterPyWhitelistedLines(rawSource) {
   return kept.join("\n");
 }
 
-export function stripPyCommentsAndStrings(source) {
+export function stripPyCommentsAndStrings(source, onLineComment) {
   let out = "";
   let i = 0;
   const len = source.length;
@@ -53,6 +53,10 @@ export function stripPyCommentsAndStrings(source) {
     const ch = source[i];
 
     if (ch === "#") {
+      if (onLineComment) {
+        const end = source.indexOf("\n", i);
+        onLineComment(i, source.slice(i + 1, end < 0 ? source.length : end));
+      }
       while (i < len && source[i] !== "\n") {
         out += " ";
         i++;

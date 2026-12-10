@@ -17,8 +17,14 @@ jobs:
       - name: Install and run the packaged CLI
         run: |
           package_dir="$(mktemp -d)"
-          npm pack --pack-destination "$package_dir"
+          package_name="$(npm pack --pack-destination "$package_dir")"
+          package_file="$package_dir/$package_name"
+          package_size="$(wc -c < "$package_file")"
+          if [ "$package_size" -ge 30000 ]; then
+            echo "cupaudit package is $package_size bytes; expected less than 30000."
+            exit 1
+          fi
           cd "$(mktemp -d)"
           npm init -y
-          npm install --offline --no-audit --no-fund "$package_dir"/*.tgz
+          npm install --offline --no-audit --no-fund "$package_file"
           ./node_modules/.bin/cupaudit --help

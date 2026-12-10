@@ -4,7 +4,7 @@
  * 1. QA_SUPPRESSION_ADDED (BLOCK): new @ts-ignore, @ts-expect-error, as any, eslint-disable, # noqa, # type: ignore, //nolint
  * 2. HARDCODED_SECRET_ADDED (BLOCK): new high-confidence API keys / private keys
  * 3. SILENT_ERROR_SWALLOWED (WARN): new empty `catch {}` / `except: pass` blocks
- * 4. MISSING_FINALLY_UNLOCK (WARN): async submit/loading lock without a 'finally' block
+ * 4. MISSING_FINALLY_UNLOCK (WARN): missing finally or a removed submit/loading unlock
  * 5. NEW_DEPENDENCY_ADDED (WARN): new packages added to package.json / requirements.txt (anti-slopsquatting)
  */
 import path from "node:path";
@@ -43,24 +43,91 @@ function countSecrets(rawSource) {
   return total;
 }
 
-function findAsyncFunctionsMissingFinally(strippedCode) {
-  const asyncHeaderRegex =
+function findSubmitLocks(code) {
+  const asyncHeader =
     /\basync\s+(?:function\b[^{]*\{|(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>\s*\{|[A-Za-z_$][A-Za-z0-9_$]*\s*\([^)]*\)\s*\{)/g;
-  const lockRegex =
-    /(?:\b(?:setIsSubmitting|setSubmitting|setLoading|isSubmitting\s*=)|\.disabled\s*=)\s*\(?\s*true\b/;
-  const missing = [];
-  let match;
+  const stateChange =
+    /\b(setIsSubmitting|setSubmitting|setLoading)\s*\(\s*(true|false)\s*\)|\b((?:[\w$]+\s*\.\s*)+(?:disabled|isSubmitting|current)|isSubmitting)\s*=\s*(true|false)\b/g;
+  const guard = /\bif\s*\(\s*([\w$]+(?:\s*\.\s*[\w$]+)*)\s*\)\s*(?:\{\s*)?return\b/g;
+  const guardedState = {
+    setIsSubmitting: ["isSubmitting"],
+    setSubmitting: ["submitting", "isSubmitting"],
+    setLoading: ["loading", "isLoading"],
+  };
+  const functions = new Map();
+  const occurrences = new Map();
 
-  while ((match = asyncHeaderRegex.exec(strippedCode)) !== null) {
-    const openBrace = match.index + match[0].length - 1;
-    const closeBrace = findJsDelimiter(strippedCode, openBrace + 1, "}");
-    if (closeBrace === -1) continue;
-    const body = strippedCode.slice(openBrace + 1, closeBrace);
-    if (lockRegex.test(body) && !/\bfinally\s*\{/.test(body)) {
-      missing.push({ signature: match[0].replace(/\s+/g, ""), line: lineAt(strippedCode, match.index) });
+  const stateChanges = (body) => Array.from(body.matchAll(stateChange), (match) => ({
+    state: (match[1] ?? match[3]).replace(/\s+/g, ""),
+    locked: (match[2] ?? match[4]) === "true",
+  }));
+
+  for (const header of code.matchAll(asyncHeader)) {
+    const bodyStart = header.index + header[0].length;
+    const bodyEnd = findJsDelimiter(code, bodyStart, "}");
+    if (bodyEnd < 0) continue;
+    const signature = header[0].replace(/\s+/g, "");
+    const occurrence = (occurrences.get(signature) ?? 0) + 1;
+    occurrences.set(signature, occurrence);
+    const body = code.slice(bodyStart, bodyEnd);
+    const locks = new Set(stateChanges(body).filter(({ locked }) => locked).map(({ state }) => state));
+    if (locks.size === 0) continue;
+
+    const unlocks = new Set();
+    let finallyLine;
+    for (const match of body.matchAll(/\bfinally\s*\{/g)) {
+      const start = match.index + match[0].length;
+      const end = findJsDelimiter(body, start, "}");
+      if (end < 0) continue;
+      finallyLine ??= lineAt(code, bodyStart + match.index);
+      for (const { state, locked } of stateChanges(body.slice(start, end))) {
+        if (!locked) unlocks.add(state);
+      }
+    }
+    const guards = new Set(Array.from(body.matchAll(guard), (match) => match[1].replace(/\s+/g, "")));
+    functions.set(JSON.stringify([signature, occurrence]), {
+      locks, unlocks, guards, finallyLine, line: lineAt(code, header.index),
+    });
+  }
+
+  return { functions, guardedState };
+}
+
+function evaluateSubmitLocks(filePath, beforeCode, afterCode) {
+  const before = findSubmitLocks(beforeCode).functions;
+  const { functions: after, guardedState } = findSubmitLocks(afterCode);
+  const findings = [];
+  for (const [key, current] of after) {
+    const previous = before.get(key);
+    const lostUnlock = [...current.locks].find((state) =>
+      previous?.locks.has(state) && previous.unlocks.has(state) && !current.unlocks.has(state)
+    );
+    if (lostUnlock || (!current.finallyLine && (!previous || previous.finallyLine))) {
+      findings.push({
+        rule: "MISSING_FINALLY_UNLOCK",
+        severity: "warn",
+        filePath,
+        line: current.finallyLine ?? current.line,
+        message: lostUnlock
+          ? "Removed the matching submit/loading unlock from finally."
+          : "Async function locks submit/loading state without a finally block.",
+      });
+    }
+
+    const guardStates = [...current.locks].filter((state) => previous?.locks.has(state))
+      .flatMap((state) => guardedState[state] ?? [state]);
+    if (guardStates.some((state) => previous.guards.has(state)) &&
+        !guardStates.some((state) => current.guards.has(state))) {
+      findings.push({
+        rule: "DUPLICATE_SUBMIT_GUARD_REMOVED",
+        severity: "warn",
+        filePath,
+        line: current.line,
+        message: "Removed the early return that guarded against a duplicate submit while locked.",
+      });
     }
   }
-  return missing;
+  return findings;
 }
 
 function findSwallowedErrors(code, pattern) {
@@ -70,16 +137,18 @@ function findSwallowedErrors(code, pattern) {
   }));
 }
 
-function firstNewMatch(before, after) {
+function newMatchLines(before, after) {
+  const lines = [];
   const counts = new Map();
   for (const { signature } of before) {
     counts.set(signature, (counts.get(signature) ?? 0) + 1);
   }
   for (const { signature, line } of after) {
     const count = counts.get(signature) ?? 0;
-    if (count === 0) return line;
-    counts.set(signature, count - 1);
+    if (count === 0) lines.push(line);
+    else counts.set(signature, count - 1);
   }
+  return lines;
 }
 
 const DEPENDENCY_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"];
@@ -352,6 +421,7 @@ function evaluateTestConfigExclusions({ filePath, beforeSource, afterSource }) {
     severity: "warn",
     filePath,
     line: Math.min(...after.values()),
+    lines: [...after.values()],
     message: `Added ${after.size} new test exclusion/ignore rule(s) in ${base} — verify tests are not being silently skipped.`,
   }];
 }
@@ -415,27 +485,18 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
     const beforeCatch = findSwallowedErrors(beforeCode, catchPattern);
     const afterCatch = findSwallowedErrors(afterCode, catchPattern);
     if (afterCatch.length > beforeCatch.length) {
+      const lines = newMatchLines(beforeCatch, afterCatch);
       findings.push({
         rule: "SILENT_ERROR_SWALLOWED",
         severity: "warn",
         filePath,
-        line: firstNewMatch(beforeCatch, afterCatch),
+        line: lines[0],
+        lines,
         message: `Added ${afterCatch.length - beforeCatch.length} empty catch {} block(s) that silently swallow errors.`,
       });
     }
 
-    // Async submit lock missing finally (per-function & diff-only)
-    const beforeMissingFinally = findAsyncFunctionsMissingFinally(beforeCode);
-    const afterMissingFinally = findAsyncFunctionsMissingFinally(afterCode);
-    if (afterMissingFinally.length > beforeMissingFinally.length) {
-      findings.push({
-        rule: "MISSING_FINALLY_UNLOCK",
-        severity: "warn",
-        filePath,
-        line: firstNewMatch(beforeMissingFinally, afterMissingFinally),
-        message: `Added ${afterMissingFinally.length - beforeMissingFinally.length} async function(s) that lock submit/loading state without a 'finally' block — error paths may leave the button permanently frozen.`,
-      });
-    }
+    findings.push(...evaluateSubmitLocks(filePath, beforeCode, afterCode));
   } else if (isPy) {
     const beforeFiltered = filterPyWhitelistedLines(beforeSource);
     const afterFiltered = filterPyWhitelistedLines(afterSource);
@@ -457,11 +518,13 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
     const beforeExcept = findSwallowedErrors(beforeCode, exceptPattern);
     const afterExcept = findSwallowedErrors(afterCode, exceptPattern);
     if (afterExcept.length > beforeExcept.length) {
+      const lines = newMatchLines(beforeExcept, afterExcept);
       findings.push({
         rule: "SILENT_ERROR_SWALLOWED",
         severity: "warn",
         filePath,
-        line: firstNewMatch(beforeExcept, afterExcept),
+        line: lines[0],
+        lines,
         message: `Added ${afterExcept.length - beforeExcept.length} silent 'except: pass' block(s) that swallow errors.`,
       });
     }

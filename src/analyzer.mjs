@@ -96,6 +96,7 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
       severity: "error",
       filePath,
       line: Math.min(...droppedLines),
+      lines: droppedLines,
       message: `Assertions dropped in test case(s): ${droppedCases.join(", ")}.`,
     });
   }
@@ -133,6 +134,7 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
         severity: "error",
         filePath,
         line: Math.min(...emptyLines),
+        lines: emptyLines,
         message: `Added test case(s) with 0 assertions: ${emptyNewCases.join(", ")}.`,
       });
     }
