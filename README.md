@@ -10,6 +10,7 @@ Catch coding agents silently adding `.skip`, dropping per-test assertions, paddi
 
 [![Node.js >= 18](https://img.shields.io/badge/node-%3E%3D18.0.0-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-38BDF8?style=flat-square)](#)
+[![npm downloads per month](https://img.shields.io/npm/dm/cupaudit?style=flat-square&logo=npm&label=npm%20downloads)](https://www.npmjs.com/package/cupaudit)
 [![Agents](https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex-D4955E?style=flat-square)](#ai-agent-integration-claude-code--openai-codex)
 [![License: MIT](https://img.shields.io/badge/license-MIT-34D399?style=flat-square)](./LICENSE)
 
