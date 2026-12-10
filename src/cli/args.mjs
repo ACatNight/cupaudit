@@ -18,6 +18,9 @@ export function parseArgs(argv) {
     base: "main",
     json: false,
     sarif: false,
+    html: false,
+    htmlOut: null,
+    githubSummary: false,
     format: "text",
     auditGovernance: false,
     strictGovernance: false,
@@ -55,19 +58,34 @@ export function parseArgs(argv) {
     } else if (arg === "--json") {
       opts.json = true;
       opts.sarif = false;
+      opts.html = false;
       opts.format = "json";
     } else if (arg === "--sarif") {
       opts.sarif = true;
       opts.json = false;
+      opts.html = false;
       opts.format = "sarif";
+    } else if (arg === "--html") {
+      const next = argv[i + 1];
+      if (next && !next.startsWith("-")) {
+        opts.htmlOut = argv[++i];
+      } else {
+        opts.html = true;
+        opts.json = false;
+        opts.sarif = false;
+        opts.format = "html";
+      }
+    } else if (arg === "--github-summary") {
+      opts.githubSummary = true;
     } else if (arg === "--format" && argv[i + 1]) {
       const fmt = argv[++i].toLowerCase();
-      if (!["text", "json", "sarif"].includes(fmt)) {
-        throw new Error("Unsupported --format value: " + fmt + ". Use text, json, or sarif.");
+      if (!["text", "json", "sarif", "html"].includes(fmt)) {
+        throw new Error("Unsupported --format value: " + fmt + ". Use text, json, sarif, or html.");
       }
       opts.format = fmt;
       opts.json = fmt === "json";
       opts.sarif = fmt === "sarif";
+      opts.html = fmt === "html";
     } else if (arg === "--audit-governance") {
       opts.auditGovernance = true;
     } else if (arg === "--strict-governance") {
@@ -126,9 +144,9 @@ export function parseArgs(argv) {
 }
 
 export function printHelp() {
-  const { CYAN, BOLD, RESET } = theme(process.stdout);
+  const { BRAND, BOLD, RESET } = theme(process.stdout);
   console.log(`
-${BOLD}${CYAN}cupaudit${RESET} v${PKG_VERSION} — The 3-Minute Rule (before prompting) + 30-Second Rule (before merging) for Claude Code, OpenAI Codex, Git & CI.
+${BOLD}${BRAND}cupaudit${RESET} v${PKG_VERSION} — The 3-Minute Rule (before prompting) + 30-Second Rule (before merging) for Claude Code, OpenAI Codex, Git & CI.
 
 Usage:
   cupaudit brief "<task>" [opts]  3-Minute Rule: define boundaries & generate an AI-ready prompt + active contract
@@ -159,7 +177,9 @@ Check Options (30-Second Rule):
   --claude-hook        Alias for --hook
   --json               Output machine-readable JSON, including scoped ignores
   --sarif              Output OASIS SARIF 2.1.0 for GitHub Code Scanning / SIEMs (alias: --format sarif)
-  --format <fmt>       Output format: text, json, or sarif
+  --html [file]        Write standalone HTML audit report to <file> (or stdout if omitted)
+  --github-summary     Output GitHub Actions Step Summary Markdown (auto-writes when GITHUB_STEP_SUMMARY is set)
+  --format <fmt>       Output format: text, json, sarif, or html
   --explain RULE_ID    Explain a rule, how to address it, and its governing constraint
 
 Exemptions Options:

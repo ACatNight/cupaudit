@@ -46,7 +46,8 @@ for (const abs of files) {
   const isPureDomain =
     PURE_DOMAIN_FILES.has(rel) ||
     rel.startsWith("src/adapters/") ||
-    rel.startsWith("src/guards/");
+    rel.startsWith("src/guards/") ||
+    rel.startsWith("src/reporters/");
 
   if (isPureDomain) {
     for (const mod of imports) {

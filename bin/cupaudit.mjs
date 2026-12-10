@@ -1,5 +1,9 @@
 #!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
 import { collectChangedFiles, repositoryRoot } from "../src/git.mjs";
+import { formatHtmlReport } from "../src/reporters/html.mjs";
+import { formatGithubSummary } from "../src/reporters/github-summary.mjs";
 import { hasRustTests } from "../src/adapters/rust.mjs";
 import { evaluateFileChange } from "../src/analyzer.mjs";
 import { evaluateSourceGuards } from "../src/source-guard.mjs";
@@ -7,7 +11,7 @@ import { applyRuleConfig, loadConfig } from "../src/config.mjs";
 import { applyIgnores, collectIgnores } from "../src/ignores.mjs";
 import { evaluateGovernanceGuards } from "../src/governance.mjs";
 import { evaluateBriefContract, loadActiveBrief } from "../src/brief.mjs";
-import { parseArgs, printHelp } from "../src/cli/args.mjs";
+import { PKG_VERSION, parseArgs, printHelp } from "../src/cli/args.mjs";
 import {
   printCheckOutput,
   runAxiomsCommand,
@@ -19,6 +23,7 @@ import {
 } from "../src/cli/commands.mjs";
 
 async function main() {
+  const startedAt = Date.now();
   const opts = parseArgs(process.argv.slice(2));
 
   if (opts.help) {
@@ -80,19 +85,66 @@ async function main() {
   const warnings = allFindings.filter((f) => f.severity === "warn");
   const blocking = errors.length > 0 && !opts.warnOnly;
 
-  printCheckOutput({
-    opts,
-    config,
-    activeBrief,
-    testFiles,
-    sourceFiles,
-    dedupedEntries,
-    allFindings,
-    errors,
-    warnings,
-    ignores,
-    blocking,
-  });
+  const elapsedMs = Date.now() - startedAt;
+  const sourceMap = new Map(dedupedEntries.map((entry) => [entry.filePath, entry.afterSource || ""]));
+
+  if (opts.htmlOut) {
+    const outPath = path.resolve(process.cwd(), opts.htmlOut);
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(
+      outPath,
+      formatHtmlReport({
+        findings: allFindings,
+        errors,
+        warnings,
+        testCount: testFiles.length,
+        sourceCount: sourceFiles.length,
+        mode: opts.mode,
+        warnOnly: Boolean(opts.warnOnly),
+        activeBrief,
+        sourceMap,
+        elapsedMs,
+        version: PKG_VERSION,
+      }),
+      "utf8"
+    );
+  }
+
+  if (!opts.hookMode && (opts.githubSummary || process.env.GITHUB_STEP_SUMMARY)) {
+    const summaryMd = formatGithubSummary({
+      findings: allFindings,
+      errors,
+      warnings,
+      testCount: testFiles.length,
+      sourceCount: sourceFiles.length,
+      mode: opts.mode,
+      warnOnly: Boolean(opts.warnOnly),
+      elapsedMs,
+      version: PKG_VERSION,
+    });
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryMd + "\n", "utf8");
+    } else if (!opts.json && !opts.sarif && !opts.html) {
+      console.log(summaryMd);
+    }
+  }
+
+  if (!(opts.githubSummary && !process.env.GITHUB_STEP_SUMMARY && !opts.json && !opts.sarif && !opts.html)) {
+    printCheckOutput({
+      opts,
+      config,
+      activeBrief,
+      testFiles,
+      sourceFiles,
+      dedupedEntries,
+      allFindings,
+      errors,
+      warnings,
+      ignores,
+      blocking,
+      elapsedMs,
+    });
+  }
 
   if (blocking) process.exitCode = opts.hookMode ? 2 : 1;
 }

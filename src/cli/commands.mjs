@@ -5,6 +5,8 @@ import { runInit, runUninstall } from "../init.mjs";
 import { doctor } from "../doctor.mjs";
 import { theme } from "../theme.mjs";
 import { formatSarif } from "../sarif.mjs";
+import { formatHtmlReport } from "../reporters/html.mjs";
+import { formatDoctorReport, formatFindingsReport, formatPassSummary } from "./format.mjs";
 import {
   scanRepositoryExemptions,
   verifyExemptionLedger,
@@ -159,7 +161,7 @@ export function runDoctorCommand(opts) {
   console.log(
     opts.json
       ? JSON.stringify(report, null, 2)
-      : report.map(({ name, detail }) => name + ": " + detail).join("\n")
+      : formatDoctorReport(report, process.stdout)
   );
 }
 
@@ -197,10 +199,28 @@ export function printCheckOutput({
   warnings,
   ignores,
   blocking,
+  elapsedMs,
 }) {
+  const sourceMap = new Map(dedupedEntries.map((entry) => [entry.filePath, entry.afterSource || ""]));
+
   if (opts.sarif) {
-    const sourceMap = new Map(dedupedEntries.map((entry) => [entry.filePath, entry.afterSource || ""]));
     console.log(JSON.stringify(formatSarif({ findings: allFindings, version: PKG_VERSION, sourceMap }), null, 2));
+  } else if (opts.html) {
+    console.log(
+      formatHtmlReport({
+        findings: allFindings,
+        errors,
+        warnings,
+        testCount: testFiles.length,
+        sourceCount: sourceFiles.length,
+        mode: opts.mode,
+        warnOnly: Boolean(opts.warnOnly),
+        activeBrief,
+        sourceMap,
+        elapsedMs,
+        version: PKG_VERSION,
+      })
+    );
   } else if (opts.json) {
     console.log(
       JSON.stringify(
@@ -220,9 +240,14 @@ export function printCheckOutput({
     );
   } else if (allFindings.length === 0) {
     if (!opts.hookMode) {
-      const briefTag = activeBrief ? ` | 3-Minute Brief "${activeBrief.task}" honored` : "";
       console.log(
-        `${GREEN}${ok} cupaudit passed${RESET} ${DIM}(${testFiles.length} test file(s), ${sourceFiles.length} source/manifest file(s) scanned${briefTag})${RESET}`
+        formatPassSummary({
+          testCount: testFiles.length,
+          sourceCount: sourceFiles.length,
+          activeBrief,
+          elapsedMs,
+          stream: process.stdout,
+        })
       );
     }
   } else if (opts.hookMode && !blocking) {
@@ -230,28 +255,25 @@ export function printCheckOutput({
   } else {
     const stderr = opts.hookMode && blocking;
     const out = stderr ? console.error : console.log;
-    const { RED, YELLOW: YEL, DIM: D, BOLD: B, RESET: R } = theme(stderr ? process.stderr : process.stdout, opts.hookMode);
-    out(`\n${B}${RED}[!] cupaudit: Silent test or code regression detected!${R}`);
-    out(`${D}Scanned ${testFiles.length} test file(s) & ${sourceFiles.length} source/manifest file(s) in '${opts.mode}' mode:${R}\n`);
-
-    for (const f of allFindings) {
-      const badge = f.severity === "error" && !opts.warnOnly ? `${RED}[BLOCK]${R}` : `${YEL}[WARN]${R}`;
-      out(`  ${badge} ${B}${location(f)}${R} ${D}(${f.rule})${R}`);
-      out(`          ${f.message}`);
-    }
-
-    if (activeBrief) {
-      out(
-        `\n${YEL}Active 3-Minute Brief ("${activeBrief.task}"):${R}\n  • State: ${activeBrief.boundaries.stateOwnership}\n  • Failure: ${activeBrief.boundaries.failurePath}`
-      );
-    }
-
     out(
-      `\n${D}Intentional change? Add '// allow-test-change: <reason>' (JS/TS) or '# allow-test-change: <reason>' (Python).${R}\n`
+      formatFindingsReport({
+        findings: allFindings,
+        errors,
+        warnings,
+        testCount: testFiles.length,
+        sourceCount: sourceFiles.length,
+        mode: opts.mode,
+        warnOnly: Boolean(opts.warnOnly),
+        activeBrief,
+        sourceMap,
+        elapsedMs,
+        stream: stderr ? process.stderr : process.stdout,
+        plain: opts.hookMode,
+      })
     );
   }
 
-  if (!opts.json && !opts.sarif && !opts.hookMode && ignores.length > 0) {
+  if (!opts.json && !opts.sarif && !opts.html && !opts.hookMode && ignores.length > 0) {
     const suppressed = ignores.reduce((total, ignore) => total + ignore.hits, 0);
     console.log("Scoped ignores: " + ignores.length + " directive(s), " + suppressed + " finding(s) suppressed. Use --json for reasons.");
   }

@@ -20,6 +20,10 @@ const SECRET_PATTERNS = [
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g,
 ];
 
+export function redactSecrets(text) {
+  return SECRET_PATTERNS.reduce((result, pattern) => result.replace(pattern, "[REDACTED]"), text);
+}
+
 function countMatches(text, regex) {
   const m = text.match(regex);
   return m ? m.length : 0;

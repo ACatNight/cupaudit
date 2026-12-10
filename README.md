@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="./assets/cupaudit-logo-caramel.svg" alt="cupaudit logo" width="240" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/cupaudit-logo-caramel.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/cupaudit-logo-caramel-light.svg" />
+  <img src="./assets/cupaudit-logo-caramel.svg" alt="cupaudit logo" width="240" />
+</picture>
 
 <h3>Zero-dependency AI coding guardrail for Claude Code, OpenAI Codex, Git hooks, and CI.</h3>
 
@@ -123,6 +127,8 @@ npx cupaudit init
 | `npx cupaudit --sarif` | Emit **OASIS SARIF 2.1.0** with `partialFingerprints` & `security-severity` for GitHub Code Scanning / SIEMs |
 | `npx cupaudit --hook` | Exit `2` on violations & silent `0` on pass (Claude Code + Codex `PostToolUse` / `Stop` compatible) |
 | `npx cupaudit --json` | Emit machine-readable JSON for custom pipelines |
+| `npx cupaudit --html report.html` | Generate a zero-dependency single-file dark-caramel HTML audit report |
+| `npx cupaudit --github-summary` | Emit GitHub Actions Step Summary Markdown (auto-writes when `GITHUB_STEP_SUMMARY` is set) |
 | `npx cupaudit exemptions --blame` | Inventory all inline exemptions across tracked files (supports `--write-ledger` / `--verify-ledger` SHA-256 hash chain) |
 | `npx cupaudit axioms` | Display the 7 core engineering constraints governing `cupaudit` rules |
 | `npx cupaudit init [--claude] [--codex] [--github]` | Generate agent hooks & GitHub Action (defaults to all three) |
