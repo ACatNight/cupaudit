@@ -62,20 +62,20 @@ Traditional linters only inspect a single file snapshot. **`cupaudit`** audits y
 
 ```text
 🚨 cupaudit: Silent test or code regression detected!
-Scanned 2 test file(s) & 2 source/manifest file(s) in 'working' mode:
+Working diff: 2 test files, 2 source/manifest files.
 
   [BLOCK] src/order.test.ts (TEST_CASE_ASSERTION_DROPPED)
-          Assertions dropped in test case(s): "blocks double submit" (2 -> 1).
+          Assertions in "blocks double submit": 2 -> 1.
   [BLOCK] src/order.test.ts (QA_SUPPRESSION_ADDED)
-          Added 1 linter/type suppression(s) (@ts-ignore, as any, eslint-disable, # noqa, # type: ignore).
+          Added 1 lint or type suppression.
   [BLOCK] tests/test_tax.py (SELF_MOCK_DETECTED)
-          Added 1 mock/patch targeting the module under test itself.
+          Added a mock of the module under test.
   [BLOCK] src/OrderForm.tsx (HARDCODED_SECRET_ADDED)
-          Added 1 potential hardcoded secret/API key(s). Move credentials to environment variables.
+          Possible hardcoded secret. Use an environment variable.
   [WARN]  src/OrderForm.tsx (SILENT_ERROR_SWALLOWED)
-          Added 1 empty catch {} block(s) that silently swallow errors.
+          Added an empty catch block.
   [WARN]  package.json (NEW_DEPENDENCY_ADDED)
-          Added 1 new dependency(ies): fake-ai-validator-pro. Verify they exist and are not AI-hallucinated (slopsquatting).
+          Verify new dependency: fake-ai-validator-pro.
 ```
 
 ---
@@ -98,10 +98,10 @@ npx cupaudit init
 
 | Layer | Severity | Examples |
 | --- | :---: | --- |
-| 🧪 **Test Regressions** | `🚫 BLOCK` | New `.skip` / `.only` / `xit`, dropped per-test assertions, empty test bodies, self-mocking (`vi.mock` / `jest.mock` / `@patch` on module under test) |
-| 🧹 **QA Suppressions** | `🚫 BLOCK` | Newly added `@ts-ignore`, `as any`, `eslint-disable`, `# noqa`, `# type: ignore` |
-| 🔐 **Secrets & Shell Safety** | `🚫 BLOCK` | Hardcoded API keys/tokens, `git commit --no-verify`, destructive shell commands |
-| ⚠️ **Silent Code Smells** | `⚠️ WARN` | Empty `catch {}` blocks swallowing errors, missing `finally` lock cleanup, newly added packages (slopsquatting check) |
+| 🧪 **Test Regressions** | <code>🚫&nbsp;BLOCK</code> | New `.skip` / `.only` / `xit`, dropped per-test assertions, empty test bodies, self-mocking (`vi.mock` / `jest.mock` / `@patch` on module under test) |
+| 🧹 **QA Suppressions** | <code>🚫&nbsp;BLOCK</code> | Newly added `@ts-ignore`, `as any`, `eslint-disable`, `# noqa`, `# type: ignore` |
+| 🔐 **Secrets & Shell Safety** | <code>🚫&nbsp;BLOCK</code> | Hardcoded API keys/tokens, `git commit --no-verify`, destructive shell commands |
+| ⚠️ **Silent Code Smells** | <code>⚠️&nbsp;WARN</code> | Empty `catch {}` blocks swallowing errors, missing `finally` lock cleanup, newly added packages (slopsquatting check) |
 
 > Need to make an intentional test change? See [Scoped Ignores & Exemptions](https://github.com/ACatNight/cupaudit/blob/main/docs/usage.md#intentional-test-changes).
 
