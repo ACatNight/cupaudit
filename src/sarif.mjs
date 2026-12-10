@@ -50,7 +50,7 @@ function fingerprintFor(finding, uri, sourceMap) {
   return crypto.createHash("sha256").update(basis).digest("hex").slice(0, 32);
 }
 
-export function formatSarif({ findings = [], version = "1.2.4", sourceMap = null } = {}) {
+export function formatSarif({ findings = [], version = "1.2.3", sourceMap = null } = {}) {
   const seenRules = new Map();
 
   for (const finding of findings) {

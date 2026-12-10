@@ -32,7 +32,7 @@ function runCli(cwd, args) {
 
 describe("Enterprise SARIF 2.1.0 & Anti-Bypass Governance", () => {
   it("emits valid SARIF 2.1.0 on clean scans with explicit empty rules and results arrays", () => {
-    const sarif = formatSarif({ findings: [], version: "1.2.4" });
+    const sarif = formatSarif({ findings: [], version: "1.2.3" });
     assert.equal(sarif.$schema, "https://json.schemastore.org/sarif-2.1.0.json");
     assert.equal(sarif.version, "2.1.0");
     assert.equal(sarif.runs.length, 1);
@@ -56,12 +56,12 @@ describe("Enterprise SARIF 2.1.0 & Anti-Bypass Governance", () => {
     };
     const sarif1 = formatSarif({
       findings: [findingA],
-      version: "1.2.4",
+      version: "1.2.3",
       sourceMap: new Map([["src\\auth\\client.ts", "const a = 1;\nconst apiKey = 'sk_live_1234567890abcdef';\n"]]),
     });
     const sarif2 = formatSarif({
       findings: [findingShifted],
-      version: "1.2.4",
+      version: "1.2.3",
       sourceMap: new Map([["src\\auth\\client.ts", "// added\n// lines\n// above\nconst a = 1;\nconst apiKey = 'sk_live_1234567890abcdef';\n"]]),
     });
 

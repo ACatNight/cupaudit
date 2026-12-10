@@ -1,6 +1,6 @@
 # Enterprise Governance & SARIF 2.1.0 Integration
 
-`cupaudit` v1.2.4 adds zero-dependency **OASIS SARIF 2.1.0** reporting and **anti-bypass governance** so security teams can route findings into GitHub Security Tab / SIEMs and enforce reviewable exemptions.
+`cupaudit` v1.2.3 adds zero-dependency **OASIS SARIF 2.1.0** reporting and **anti-bypass governance** so security teams can route findings into GitHub Security Tab / SIEMs and enforce reviewable exemptions.
 
 ## 1. GitHub Code Scanning (SARIF 2.1.0)
 
