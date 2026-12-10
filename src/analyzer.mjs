@@ -195,19 +195,28 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
   // Rule 7: Newly added QA / type-safety suppression comments
   // (whitelisted lines are already stripped by filter*WhitelistedLines, so no file-wide bypass!)
   if (after.qaSuppressions > before.qaSuppressions) {
+    const suppressionExamples = {
+      js: "@ts-ignore, as any, eslint-disable, biome-ignore",
+      python: "# type: ignore, # noqa, # pylint: disable",
+      go: "//nolint",
+      rust: "#[allow(warnings|dead_code|unused|clippy::all)]",
+      java: "@SuppressWarnings",
+      kotlin: "@Suppress, @SuppressWarnings",
+    };
+    const examples = suppressionExamples[after.language] || "@ts-ignore, as any, eslint-disable, # noqa, # type: ignore";
     findings.push({
       rule: "QA_SUPPRESSION_ADDED",
       severity: "error",
       filePath,
-      message: `Added ${after.qaSuppressions - before.qaSuppressions} linter/type suppression(s) (@ts-ignore, as any, eslint-disable, # noqa, # type: ignore).`,
+      message: `Added ${after.qaSuppressions - before.qaSuppressions} linter/type suppression(s) (${examples}).`,
     });
   }
 
   const predicates = {
-    NEW_SKIP_ADDED: (line) => /(?:\.skip|\.todo|\b(?:xit|xtest|xdescribe)\b|pytest\.mark\.(?:skip|xfail)|pytest\.(?:skip|xfail)|@unittest\.skip\w*)/i.test(line),
+    NEW_SKIP_ADDED: (line) => /(?:\.skip|\.todo|\b(?:xit|xtest|xdescribe)\b|pytest\.mark\.(?:skip|xfail)|pytest\.(?:skip|xfail)|@unittest\.skip\w*|\b\w+\.Skip(?:f|Now)?\s*\(|#\[\s*ignore\b|@(?:\w+\.)*(?:Disabled|Ignore)\b|\b(?:Assumptions|Assume)\.assume\w*\s*\()/i.test(line),
     NEW_ONLY_ADDED: (line) => /(?:\.only|\b(?:fit|fdescribe)\b)/i.test(line),
     SELF_MOCK_DETECTED: (line) => /(?:vi|jest)\s*\.\s*mock|@?(?:mock\.)?patch(?:\.object)?\s*\(/i.test(line),
-    QA_SUPPRESSION_ADDED: (line) => /@ts-(?:ignore|expect-error|nocheck)|eslint-disable|biome-ignore|as\s+any|#\s*(?:noqa|type:\s*ignore|pylint:\s*disable|pyright:\s*ignore)/i.test(line),
+    QA_SUPPRESSION_ADDED: (line) => /@ts-(?:ignore|expect-error|nocheck)|eslint-disable|biome-ignore|as\s+any|#\s*(?:noqa|type:\s*ignore|pylint:\s*disable|pyright:\s*ignore)|\/\/\s*nolint\b|#!?\[\s*allow\s*\(|@(?:SuppressWarnings|Suppress)\b/i.test(line),
   };
   for (const finding of findings) {
     if (!finding.line && predicates[finding.rule]) {

@@ -44,7 +44,7 @@ function closingBrace(code, start) {
   return -1;
 }
 
-export function snapshot(source, language, { tests, assertions, skips, suppressions }) {
+export function snapshot(source, language, { tests, assertions, headerAssertions, skips, suppressions }) {
   const { code, comments } = mask(source, language);
   const testCases = Object.create(null);
   const testCaseLines = Object.create(null);
@@ -63,12 +63,13 @@ export function snapshot(source, language, { tests, assertions, skips, suppressi
     const firstLine = line(match.index);
     const lastLine = line(end);
     testCaseLines[key] = firstLine;
-    testCases[key] = [...code.slice(start, end).matchAll(assertions)].length;
+    const headerCount = headerAssertions ? [...match[0].matchAll(headerAssertions)].length : 0;
+    testCases[key] = headerCount + [...code.slice(start, end).matchAll(assertions)].length;
     if (allowed.some(([offset]) => line(offset) >= firstLine - 1 && line(offset) <= lastLine)) {
       whitelistedTestCases.add(key);
     }
   }
-  const count = [...code.matchAll(assertions)].length;
+  const count = [...code.matchAll(assertions)].length + (headerAssertions ? [...code.matchAll(headerAssertions)].length : 0);
   return {
     language, testCases, testCaseLines, whitelistedTestCases, tests: Object.keys(testCases).length,
     skips: [...code.matchAll(skips)].length, onlys: 0, assertions: count,

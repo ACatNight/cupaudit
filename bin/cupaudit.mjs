@@ -122,11 +122,11 @@ function parseArgs(argv) {
 
 function printHelp() {
   console.log(`
-${BOLD}${CYAN}cupaudit${RESET} v1.2.0 — The 3-Minute Rule (before prompting) + 30-Second Rule (before merging) for Claude Code, OpenAI Codex, Git & CI.
+${BOLD}${CYAN}cupaudit${RESET} v1.2.1 — The 3-Minute Rule (before prompting) + 30-Second Rule (before merging) for Claude Code, OpenAI Codex, Git & CI.
 
 Usage:
   cupaudit brief "<task>" [opts]  3-Minute Rule: define boundaries & generate an AI-ready prompt + active contract
-  cupaudit [check] [options]      30-Second Rule: audit test, source, manifest & active 3-Minute Brief regressions (v1.2.0)
+  cupaudit [check] [options]      30-Second Rule: audit test, source, manifest & active 3-Minute Brief regressions (v1.2.1)
   cupaudit doctor [--json]        Diagnose the current project
   cupaudit uninstall [options]   Remove generated integrations
   cupaudit init [options]         Scaffold Claude Code + OpenAI Codex hooks & GitHub Actions

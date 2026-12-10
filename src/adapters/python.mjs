@@ -147,11 +147,12 @@ export function countPyQaSuppressions(filteredRaw) {
   );
 }
 
-function countPyAssertionsInCode(code) {
+function countPyAssertionsInCode(code, rawText = "") {
   return (
     countMatches(code, /^\s*assert\b/gm) +
     countMatches(code, /\bself\.assert\w+\s*\(/g) +
-    countMatches(code, /\bpytest\.raises\s*\(/g)
+    countMatches(code, /\bpytest\.(?:raises|warns|deprecated_call|fail)\s*\(/g) +
+    (rawText ? countMatches(rawText, /\bwarnings\.catch_warnings\s*\([^)]*\baction\s*=\s*['"]error['"]/g) : 0)
   );
 }
 
@@ -196,9 +197,9 @@ function extractPyTestCases(rawSource, filteredRaw, strippedCode) {
     }
 
     const bodyText = bodyLines.join("\n");
-    testCases[key] = countPyAssertionsInCode(bodyText);
-    testCaseLines[key] = i + 1;
     const rawBody = filteredLines.slice(i + 1, endLine + 1).join("\n");
+    testCases[key] = countPyAssertionsInCode(bodyText, rawBody);
+    testCaseLines[key] = i + 1;
     for (const assertion of bodyText.matchAll(/^[ \t]*assert[ \t]+|\bself\.assertEqual\s*\(/gm)) {
       const argsStart = assertion.index + assertion[0].length;
       const isMethod = assertion[0].endsWith("(");
@@ -263,7 +264,7 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     code,
     /(?:@pytest\.mark\.(?:skip|skipif|xfail)\b|pytest\.(?:skip|xfail)\s*\(|@unittest\.skip\w*\b)/g
   );
-  const assertions = countPyAssertionsInCode(code);
+  const assertions = countPyAssertionsInCode(code, filteredRaw);
 
   const strictMatchers =
     countMatches(code, /^\s*assert\s+.*(?:==|!=|<=|>=|<|>|\bin\b)/gm) +

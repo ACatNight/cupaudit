@@ -270,7 +270,7 @@ function extractJsTestCases(rawSource, filteredRaw, strippedCode) {
     const endLine = lineAt(strippedCode, bodyEnd);
     testCaseLines[key] = startLine;
     const body = strippedCode.slice(bodyStart, bodyEnd);
-    testCases[key] = countMatches(body, /\b(?:expect|assert)\s*(?:\(|\.)/g);
+    testCases[key] = countMatches(body, /\b(?:expectTypeOf|assertType)\s*[<(]|\b(?:expect|assert)\s*(?:\(|\.)/g);
     expectedLiterals.push(...extractJsExpectedLiterals(body, filteredRaw, bodyStart, key));
 
     if (rawLines.slice(Math.max(0, startLine - 2), endLine).some(isJsAllowCommentLine)) {
@@ -344,7 +344,7 @@ export function extractJsSnapshot(rawSource, filePath = "") {
     code,
     /\b(?:(?:it|test|describe)\s*\.\s*only|fit|fdescribe)\s*\(/g
   );
-  const assertions = countMatches(code, /\b(?:expect|assert)\s*(?:\(|\.)/g);
+  const assertions = countMatches(code, /\b(?:expectTypeOf|assertType)\s*[<(]|\b(?:expect|assert)\s*(?:\(|\.)/g);
 
   const strictRegex = new RegExp(`\\.(?:${STRICT_MATCHERS.join("|")})\\s*\\(`, "g");
   const weakRegex = new RegExp(`\\.(?:${WEAK_MATCHERS.join("|")})\\s*\\(`, "g");

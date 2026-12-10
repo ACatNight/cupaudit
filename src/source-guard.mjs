@@ -18,6 +18,7 @@ import {
   filterPyWhitelistedLines,
   stripPyCommentsAndStrings,
 } from "./adapters/python.mjs";
+import { mask } from "./adapters/c-like.mjs";
 import { findJsDelimiter, findNewlyAddedLines, lineAt } from "./line-diff.mjs";
 
 const SECRET_PATTERNS = [
@@ -212,6 +213,51 @@ function extractRequirementsDeps(source) {
   return deps;
 }
 
+function extractGoModDeps(source) {
+  const deps = new Map();
+  let inRequire = false;
+  source.split(/\r?\n/).forEach((rawLine, index) => {
+    const line = rawLine.replace(/\/\/.*$/, "").trim();
+    if (!line) return;
+    if (/^require\s*\($/.test(line)) {
+      inRequire = true;
+      return;
+    }
+    if (inRequire && line === ")") {
+      inRequire = false;
+      return;
+    }
+    const match = inRequire
+      ? /^([A-Za-z0-9._~/-]+)\s+v\S+/.exec(line)
+      : /^require\s+([A-Za-z0-9._~/-]+)\s+v\S+/.exec(line);
+    if (match && !deps.has(match[1])) {
+      deps.set(match[1], index + 1);
+    }
+  });
+  return deps;
+}
+
+function extractCargoTomlDeps(source) {
+  const deps = new Map();
+  let inDepSection = false;
+  source.split(/\r?\n/).forEach((rawLine, index) => {
+    const line = rawLine.replace(/#.*$/, "").trim();
+    if (!line) return;
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header) {
+      const section = header[1].trim();
+      inDepSection = /^(?:(?:dev-|build-)?dependencies|workspace\.dependencies|target\.[^\]]+\.(?:dev-|build-)?dependencies)$/.test(section);
+      return;
+    }
+    if (!inDepSection) return;
+    const match = /^([A-Za-z0-9_-]+)\s*=/.exec(line);
+    if (match && !deps.has(match[1])) {
+      deps.set(match[1], index + 1);
+    }
+  });
+  return deps;
+}
+
 function evaluateManifestDependencies({ filePath, beforeSource, afterSource }) {
   const findings = [];
   const base = path.basename(filePath).toLowerCase();
@@ -225,6 +271,12 @@ function evaluateManifestDependencies({ filePath, beforeSource, afterSource }) {
   } else if (/^requirements.*\.txt$/i.test(base)) {
     beforeDeps = extractRequirementsDeps(beforeSource);
     afterDeps = extractRequirementsDeps(afterSource);
+  } else if (base === "go.mod") {
+    beforeDeps = extractGoModDeps(beforeSource);
+    afterDeps = extractGoModDeps(afterSource);
+  } else if (base === "cargo.toml") {
+    beforeDeps = extractCargoTomlDeps(beforeSource);
+    afterDeps = extractCargoTomlDeps(afterSource);
   }
 
   if (beforeDeps && afterDeps) {
@@ -438,7 +490,7 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
     findings.push(...evaluatePackageTestScripts({ filePath, beforeSource, afterSource }));
     return findings;
   }
-  if (/^requirements.*\.txt$/i.test(base)) {
+  if (/^requirements.*\.txt$/i.test(base) || base === "go.mod" || base === "cargo.toml") {
     findings.push(...evaluateManifestDependencies({ filePath, beforeSource, afterSource }));
     return findings;
   }
@@ -461,6 +513,8 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
   const isJs = /\.[cm]?[jt]sx?$/i.test(filePath);
   const isPy = /\.py$/i.test(filePath);
   const isGo = /\.go$/i.test(filePath);
+  const isRust = /\.rs$/i.test(filePath);
+  const isJvm = /\.(?:java|kt)$/i.test(filePath);
 
   if (isJs) {
     const beforeFiltered = filterJsWhitelistedLines(beforeSource);
@@ -529,8 +583,8 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
       });
     }
   } else if (isGo) {
-    const beforeSup = countMatches(beforeSource, /\/\/\s*nolint\b/gi);
-    const afterSup = countMatches(afterSource, /\/\/\s*nolint\b/gi);
+    const beforeSup = mask(beforeSource, "go").comments.filter(([, t]) => /^\/\/\s*nolint\b/i.test(t)).length;
+    const afterSup = mask(afterSource, "go").comments.filter(([, t]) => /^\/\/\s*nolint\b/i.test(t)).length;
     if (afterSup > beforeSup) {
       findings.push({
         rule: "QA_SUPPRESSION_ADDED",
@@ -539,11 +593,52 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
         message: `Added ${afterSup - beforeSup} Go '//nolint' suppression(s).`,
       });
     }
+  } else if (isRust) {
+    const allowRe = /#!?\[\s*allow\s*\(\s*(?:warnings|dead_code|unused\w*|clippy::all)\b/g;
+    const beforeSup = countMatches(mask(beforeSource, "rust").code, allowRe);
+    const afterSup = countMatches(mask(afterSource, "rust").code, allowRe);
+    if (afterSup > beforeSup) {
+      findings.push({
+        rule: "QA_SUPPRESSION_ADDED",
+        severity: "error",
+        filePath,
+        message: `Added ${afterSup - beforeSup} Rust '#[allow(...)]' lint suppression(s).`,
+      });
+    }
+  } else if (isJvm) {
+    const lang = /\.kt$/i.test(filePath) ? "kotlin" : "java";
+    const beforeCode = mask(beforeSource, lang).code;
+    const afterCode = mask(afterSource, lang).code;
+    const supRe = /@(?:SuppressWarnings|Suppress)\b/g;
+    const beforeSup = countMatches(beforeCode, supRe);
+    const afterSup = countMatches(afterCode, supRe);
+    if (afterSup > beforeSup) {
+      findings.push({
+        rule: "QA_SUPPRESSION_ADDED",
+        severity: "error",
+        filePath,
+        message: `Added ${afterSup - beforeSup} ${lang === "kotlin" ? "Kotlin" : "Java"} '@SuppressWarnings/@Suppress' suppression(s).`,
+      });
+    }
+    const catchPattern = /\bcatch\s*\([^)]*\)\s*\{\s*\}/g;
+    const beforeCatch = findSwallowedErrors(beforeCode, catchPattern);
+    const afterCatch = findSwallowedErrors(afterCode, catchPattern);
+    if (afterCatch.length > beforeCatch.length) {
+      const lines = newMatchLines(beforeCatch, afterCatch);
+      findings.push({
+        rule: "SILENT_ERROR_SWALLOWED",
+        severity: "warn",
+        filePath,
+        line: lines[0],
+        lines,
+        message: `Added ${afterCatch.length - beforeCatch.length} empty catch {} block(s) that silently swallow errors.`,
+      });
+    }
   }
 
   const predicates = {
     HARDCODED_SECRET_ADDED: (line) => /\b(?:sk-|ghp_|github_pat_|AKIA)[A-Za-z0-9_-]+|BEGIN .*PRIVATE KEY/i.test(line),
-    QA_SUPPRESSION_ADDED: (line) => /@ts-(?:ignore|expect-error)|eslint-disable|biome-ignore|as any|#\s*(?:noqa|type:\s*ignore)|\/\/\s*nolint/i.test(line),
+    QA_SUPPRESSION_ADDED: (line) => /@ts-(?:ignore|expect-error|nocheck)|eslint-disable|biome-ignore|as\s+any|#\s*(?:noqa|type:\s*ignore|pylint:\s*disable|pyright:\s*ignore)|\/\/\s*nolint\b|#!?\[\s*allow\s*\(|@(?:SuppressWarnings|Suppress)\b/i.test(line),
   };
   for (const finding of findings) {
     if (!finding.line && predicates[finding.rule]) {
