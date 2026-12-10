@@ -16,7 +16,9 @@
   },
   "scripts": {
     "test": "node --test test/cupaudit.test.mjs test/false-positive.test.mjs",
-    "test:fp": "node --test test/false-positive.test.mjs"
+    "test:fp": "node --test test/false-positive.test.mjs",
+    "setup": "node bin/cupaudit.mjs init --codex --claude",
+    "audit": "node bin/cupaudit.mjs --check-source"
   },
   "keywords": [
     "testing",

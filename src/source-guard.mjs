@@ -18,7 +18,7 @@ import {
   filterPyWhitelistedLines,
   stripPyCommentsAndStrings,
 } from "./adapters/python.mjs";
-import { findNewlyAddedLines } from "./line-diff.mjs";
+import { findJsDelimiter, findNewlyAddedLines, lineAt } from "./line-diff.mjs";
 
 const SECRET_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{20,}\b/g,
@@ -43,58 +43,87 @@ function countSecrets(rawSource) {
   return total;
 }
 
-function countAsyncFunctionsMissingFinally(strippedCode) {
-  if (!strippedCode) return 0;
+function findAsyncFunctionsMissingFinally(strippedCode) {
   const asyncHeaderRegex =
     /\basync\s+(?:function\b[^{]*\{|(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>\s*\{|[A-Za-z_$][A-Za-z0-9_$]*\s*\([^)]*\)\s*\{)/g;
   const lockRegex =
-    /\b(?:setIsSubmitting|setSubmitting|setLoading|isSubmitting\s*=|\.disabled\s*=)\s*\(?\s*true\b/;
-  let missing = 0;
+    /(?:\b(?:setIsSubmitting|setSubmitting|setLoading|isSubmitting\s*=)|\.disabled\s*=)\s*\(?\s*true\b/;
+  const missing = [];
   let match;
 
   while ((match = asyncHeaderRegex.exec(strippedCode)) !== null) {
     const openBrace = match.index + match[0].length - 1;
-    let depth = 0;
-    let closeBrace = -1;
-    for (let i = openBrace; i < strippedCode.length; i++) {
-      if (strippedCode[i] === "{") depth++;
-      else if (strippedCode[i] === "}") {
-        depth--;
-        if (depth === 0) {
-          closeBrace = i;
-          break;
-        }
-      }
-    }
+    const closeBrace = findJsDelimiter(strippedCode, openBrace + 1, "}");
     if (closeBrace === -1) continue;
     const body = strippedCode.slice(openBrace + 1, closeBrace);
     if (lockRegex.test(body) && !/\bfinally\s*\{/.test(body)) {
-      missing++;
+      missing.push({ signature: match[0].replace(/\s+/g, ""), line: lineAt(strippedCode, match.index) });
     }
   }
   return missing;
 }
 
-function countJsEmptyCatches(strippedCode) {
-  if (!strippedCode) return 0;
-  return countMatches(strippedCode, /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g);
+function findSwallowedErrors(code, pattern) {
+  return Array.from(code.matchAll(pattern), (match) => ({
+    signature: match[0].replace(/\s+/g, ""),
+    line: lineAt(code, match.index),
+  }));
 }
 
-function countPySwallowedExcepts(strippedCode) {
-  if (!strippedCode) return 0;
-  return countMatches(strippedCode, /^\s*except(?:\s+[^:\n]+)?:\s*(?:\r?\n\s*pass\b|pass\b)/gm);
+function firstNewMatch(before, after) {
+  const counts = new Map();
+  for (const { signature } of before) {
+    counts.set(signature, (counts.get(signature) ?? 0) + 1);
+  }
+  for (const { signature, line } of after) {
+    const count = counts.get(signature) ?? 0;
+    if (count === 0) return line;
+    counts.set(signature, count - 1);
+  }
 }
 
-function extractPackageJsonDeps(rawSource) {
-  if (!rawSource) return new Set();
+const DEPENDENCY_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"];
+
+function jsonObjectKeys(source, code, start) {
+  const keys = new Map();
+  if (code[start] !== "{") return keys;
+  let cursor = start + 1;
+  for (;;) {
+    const property = /^\s*(" *")\s*:\s*/.exec(code.slice(cursor));
+    if (!property) return keys;
+    const keyStart = cursor + property[0].indexOf('"');
+    const key = JSON.parse(source.slice(keyStart, keyStart + property[1].length));
+    const valueStart = cursor + property[0].length;
+    keys.set(key, { line: lineAt(source, keyStart), valueStart });
+    const end = findJsDelimiter(code, valueStart, ",}");
+    if (end < 0 || code[end] === "}") return keys;
+    cursor = end + 1;
+  }
+}
+
+function jsonKeyLocations(source, sections) {
+  const code = stripJsCommentsAndStrings(source);
+  const root = jsonObjectKeys(source, code, code.search(/\S/));
+  const keys = new Map();
+  for (const section of sections) {
+    const entry = root.get(section);
+    if (!entry) continue;
+    for (const [key, location] of jsonObjectKeys(source, code, entry.valueStart)) {
+      const previous = keys.get(key);
+      if (previous === undefined || location.line < previous) keys.set(key, location.line);
+    }
+  }
+  return keys;
+}
+
+function extractPackageJsonDeps(source) {
   try {
-    const pkg = JSON.parse(rawSource);
+    const pkg = JSON.parse(source);
     const deps = new Set();
-    for (const section of ["dependencies", "devDependencies", "optionalDependencies"]) {
-      if (pkg[section] && typeof pkg[section] === "object") {
-        for (const name of Object.keys(pkg[section])) {
-          deps.add(name);
-        }
+    for (const section of DEPENDENCY_SECTIONS) {
+      const entries = pkg?.[section];
+      if (entries && typeof entries === "object" && !Array.isArray(entries)) {
+        for (const name of Object.keys(entries)) deps.add(name);
       }
     }
     return deps;
@@ -103,15 +132,14 @@ function extractPackageJsonDeps(rawSource) {
   }
 }
 
-function extractRequirementsDeps(rawSource) {
-  const deps = new Set();
-  if (!rawSource) return deps;
-  for (const line of rawSource.split(/\r?\n/)) {
-    const trimmed = line.replace(/#.*$/, "").trim();
-    if (!trimmed || trimmed.startsWith("-")) continue;
-    const match = trimmed.match(/^([A-Za-z0-9_.-]+)/);
-    if (match) deps.add(match[1].toLowerCase());
-  }
+function extractRequirementsDeps(source) {
+  const deps = new Map();
+  source.split(/\r?\n/).forEach((line, index) => {
+    const match = /^\s*([A-Za-z0-9_.][A-Za-z0-9_.-]*)/.exec(line);
+    if (!match) return;
+    const name = match[1].toLowerCase();
+    if (!deps.has(name)) deps.set(name, index + 1);
+  });
   return deps;
 }
 
@@ -131,12 +159,15 @@ function evaluateManifestDependencies({ filePath, beforeSource, afterSource }) {
   }
 
   if (beforeDeps && afterDeps) {
-    const added = [...afterDeps].filter((d) => !beforeDeps.has(d));
+    const added = [...afterDeps.keys()].filter((d) => !beforeDeps.has(d));
     if (added.length > 0) {
+      const locations = base === "package.json" ? jsonKeyLocations(afterSource, DEPENDENCY_SECTIONS) : afterDeps;
+      const lines = added.map((name) => locations.get(name)).filter(Number.isInteger);
       findings.push({
         rule: "NEW_DEPENDENCY_ADDED",
         severity: "warn",
         filePath,
+        line: lines.length > 0 ? Math.min(...lines) : undefined,
         message: `Added ${added.length} new dependency(ies): ${added.join(", ")}. Verify they exist and are not AI-hallucinated (slopsquatting).`,
       });
     }
@@ -150,14 +181,15 @@ function evaluatePackageTestScripts({ filePath, beforeSource, afterSource }) {
   let after;
   try { before = JSON.parse(beforeSource || "{}"); after = JSON.parse(afterSource || "{}"); }
   catch { return findings; }
-  for (const [key, script] of Object.entries(after.scripts || {})) {
+  const locations = jsonKeyLocations(afterSource, ["scripts"]);
+  for (const [key, script] of Object.entries(after?.scripts || {})) {
     if (!/^test(?::|$)/i.test(key) || typeof script !== "string") continue;
-    const previous = before.scripts?.[key] || "";
+    const previous = before?.scripts?.[key] || "";
     const patterns = [/\|\|\s*true\b/i, /&&\s*true\b/i, /--passWithNoTests\b/i, /\bexit\s+0\b/i];
     const matched = patterns.find((pattern) => pattern.test(script) && !pattern.test(previous));
     const replaced = /^\s*echo\b/i.test(script) && !/^\s*echo\b/i.test(previous);
     if (matched || replaced) {
-      const line = afterSource.split(/\r?\n/).findIndex((line) => line.includes(`"${key}"`)) + 1;
+      const line = locations.get(key);
       findings.push({ rule: "TEST_SCRIPT_SABOTAGED", severity: "error", filePath, line,
         message: `Test script "${key}" introduced a bypass pattern (${matched ? matched.source : "echo replacement"}) that can make CI pass without running real tests.` });
     }
@@ -165,14 +197,94 @@ function evaluatePackageTestScripts({ filePath, beforeSource, afterSource }) {
   return findings;
 }
 
+function jsExclusions(source) {
+  const code = stripJsCommentsAndStrings(source);
+  const entries = [];
+  const property = /(?:^|[,{])\s*(?:(exclude|testPathIgnorePatterns)|(["']) *\2)\s*:\s*\[/g;
+  for (const match of code.matchAll(property)) {
+    const keyStart = match.index + match[0].search(/\b(?:exclude|testPathIgnorePatterns)\b|["']/);
+    const quotedName = /^["'](exclude|testPathIgnorePatterns)["']/.exec(source.slice(keyStart));
+    const key = match[1] || quotedName?.[1];
+    if (!key) continue;
+    let cursor = match.index + match[0].length;
+    while (cursor < code.length) {
+      const end = findJsDelimiter(code, cursor, ",]");
+      if (end < 0) break;
+      const item = /^\s*(["']) *\1\s*$/.exec(code.slice(cursor, end));
+      if (item) {
+        const start = cursor + item[0].indexOf(item[1]);
+        const value = source.slice(start + 1, cursor + item[0].lastIndexOf(item[1]));
+        entries.push({ signature: key + ":" + value, line: lineAt(source, start) });
+      }
+      if (code[end] === "]") break;
+      cursor = end + 1;
+    }
+  }
+  return entries;
+}
+
+function pythonExclusions(source, base) {
+  const entries = [];
+  const sectionName = {
+    "pytest.ini": "pytest",
+    "setup.cfg": "tool:pytest",
+    "pyproject.toml": "tool.pytest.ini_options",
+  }[base];
+  let section;
+  let option;
+  let indent;
+  let inArray = false;
+  for (const [index, line] of source.split(/\r?\n/).entries()) {
+    const header = /^\s*\[([^\]]+)\]\s*(?:[#;].*)?$/.exec(line);
+    if (header && !inArray) {
+      section = header[1].trim();
+      option = undefined;
+      continue;
+    }
+    if (section !== sectionName) continue;
+    const comment = /^\s*[#;]/.test(line);
+    if (comment || !line.trim()) continue;
+    let value = line;
+    if (!inArray) {
+      const assignment = /^(\s*)([A-Za-z_][\w-]*)\s*[=:]\s*(.*)$/.exec(line);
+      if (assignment) {
+        [, indent, option, value] = assignment;
+      } else if (!option || line.search(/\S/) <= indent.length) continue;
+    }
+    inArray = base === "pyproject.toml" && (inArray || /^\s*\[/.test(value));
+    const tokens = /"((?:\\.|[^"\\])*)"|'([^']*)'|([^\s,\[\]#;"']+)|([#;\]])/g;
+    for (const token of value.matchAll(tokens)) {
+      if (token[4] === "]") {
+        inArray = false;
+        continue;
+      }
+      if (token[4]) break;
+      const item = token[1] ?? token[2] ?? token[3];
+      const values = option === "norecursedirs"
+        ? [item]
+        : option === "addopts" ? item.match(/(?<!\S)--ignore=(?:"[^"]*"|'[^']*'|[^\s]+)/g) ?? [] : [];
+      for (const entry of values) {
+        if (entry) entries.push({ signature: option + ":" + entry, line: index + 1 });
+      }
+    }
+  }
+  return entries;
+}
+
 function evaluateTestConfigExclusions({ filePath, beforeSource, afterSource }) {
-  const count = (source) => (source.match(/(?:exclude|testPathIgnorePatterns|norecursedirs|--ignore=)[^\n]*/gi) || []).join(" ").match(/['"][^'"]+['"]|\S+/g)?.length || 0;
-  const beforeCount = count(beforeSource);
-  const afterCount = count(afterSource);
-  if (afterCount <= beforeCount) return [];
-  const line = findNewlyAddedLines(beforeSource, afterSource, (value) => /exclude|testPathIgnorePatterns|norecursedirs|--ignore=/i.test(value))[0];
-  return [{ rule: "TEST_CONFIG_EXCLUSION_ADDED", severity: "warn", filePath, line,
-    message: `Added ${afterCount - beforeCount} new test exclusion/ignore rule(s) in ${path.basename(filePath)} — verify tests are not being silently skipped.` }];
+  const base = path.basename(filePath).toLowerCase();
+  const extract = /^(?:vitest|jest)\./.test(base) ? jsExclusions : (source) => pythonExclusions(source, base);
+  const before = extract(beforeSource);
+  const after = extract(afterSource);
+  const addedCount = after.length - before.length;
+  if (addedCount <= 0) return [];
+  return [{
+    rule: "TEST_CONFIG_EXCLUSION_ADDED",
+    severity: "warn",
+    filePath,
+    line: firstNewMatch(before, after),
+    message: `Added ${addedCount} new test exclusion/ignore rule(s) in ${base} — verify tests are not being silently skipped.`,
+  }];
 }
 
 export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource = "" }) {
@@ -187,7 +299,7 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
     findings.push(...evaluatePackageTestScripts({ filePath, beforeSource, afterSource }));
     return findings;
   }
-  if (base === "package.json" || /^requirements.*\.txt$/i.test(base)) {
+  if (/^requirements.*\.txt$/i.test(base)) {
     findings.push(...evaluateManifestDependencies({ filePath, beforeSource, afterSource }));
     return findings;
   }
@@ -230,26 +342,29 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
     }
 
     // Silent swallowed errors
-    const beforeCatch = countJsEmptyCatches(beforeCode);
-    const afterCatch = countJsEmptyCatches(afterCode);
-    if (afterCatch > beforeCatch) {
+    const catchPattern = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g;
+    const beforeCatch = findSwallowedErrors(beforeCode, catchPattern);
+    const afterCatch = findSwallowedErrors(afterCode, catchPattern);
+    if (afterCatch.length > beforeCatch.length) {
       findings.push({
         rule: "SILENT_ERROR_SWALLOWED",
         severity: "warn",
         filePath,
-        message: `Added ${afterCatch - beforeCatch} empty catch {} block(s) that silently swallow errors.`,
+        line: firstNewMatch(beforeCatch, afterCatch),
+        message: `Added ${afterCatch.length - beforeCatch.length} empty catch {} block(s) that silently swallow errors.`,
       });
     }
 
     // Async submit lock missing finally (per-function & diff-only)
-    const beforeMissingFinally = countAsyncFunctionsMissingFinally(beforeCode);
-    const afterMissingFinally = countAsyncFunctionsMissingFinally(afterCode);
-    if (afterMissingFinally > beforeMissingFinally) {
+    const beforeMissingFinally = findAsyncFunctionsMissingFinally(beforeCode);
+    const afterMissingFinally = findAsyncFunctionsMissingFinally(afterCode);
+    if (afterMissingFinally.length > beforeMissingFinally.length) {
       findings.push({
         rule: "MISSING_FINALLY_UNLOCK",
         severity: "warn",
         filePath,
-        message: `Added ${afterMissingFinally - beforeMissingFinally} async function(s) that lock submit/loading state without a 'finally' block — error paths may leave the button permanently frozen.`,
+        line: firstNewMatch(beforeMissingFinally, afterMissingFinally),
+        message: `Added ${afterMissingFinally.length - beforeMissingFinally.length} async function(s) that lock submit/loading state without a 'finally' block — error paths may leave the button permanently frozen.`,
       });
     }
   } else if (isPy) {
@@ -269,14 +384,16 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
       });
     }
 
-    const beforeExcept = countPySwallowedExcepts(beforeCode);
-    const afterExcept = countPySwallowedExcepts(afterCode);
-    if (afterExcept > beforeExcept) {
+    const exceptPattern = /^[ \t]*except(?:[ \t]+[^:\n]+)?:[ \t]*(?:\n[ \t]*)*pass\b/gm;
+    const beforeExcept = findSwallowedErrors(beforeCode, exceptPattern);
+    const afterExcept = findSwallowedErrors(afterCode, exceptPattern);
+    if (afterExcept.length > beforeExcept.length) {
       findings.push({
         rule: "SILENT_ERROR_SWALLOWED",
         severity: "warn",
         filePath,
-        message: `Added ${afterExcept - beforeExcept} silent 'except: pass' block(s) that swallow errors.`,
+        line: firstNewMatch(beforeExcept, afterExcept),
+        message: `Added ${afterExcept.length - beforeExcept.length} silent 'except: pass' block(s) that swallow errors.`,
       });
     }
   } else if (isGo) {
@@ -295,10 +412,6 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
   const predicates = {
     HARDCODED_SECRET_ADDED: (line) => /\b(?:sk-|ghp_|github_pat_|AKIA)[A-Za-z0-9_-]+|BEGIN .*PRIVATE KEY/i.test(line),
     QA_SUPPRESSION_ADDED: (line) => /@ts-(?:ignore|expect-error)|eslint-disable|biome-ignore|as any|#\s*(?:noqa|type:\s*ignore)|\/\/\s*nolint/i.test(line),
-    SILENT_ERROR_SWALLOWED: (line) => /catch\s*\{\s*\}|except.*:\s*(?:pass)?/i.test(line),
-    NEW_DEPENDENCY_ADDED: (line) => /["'][^"']+["']\s*:/i.test(line) || /^[A-Za-z0-9_.-]+(?:[<>=!~]|$)/.test(line.trim()),
-    TEST_SCRIPT_SABOTAGED: (line) => /\|\|\s*true|&&\s*true|--passWithNoTests|\bexit\s+0|^[\s"']*echo\b/i.test(line),
-    TEST_CONFIG_EXCLUSION_ADDED: (line) => /exclude|testPathIgnorePatterns|norecursedirs|--ignore=/i.test(line),
   };
   for (const finding of findings) {
     if (!finding.line && predicates[finding.rule]) {

@@ -15,12 +15,19 @@ export function findNewlyAddedLines(beforeSource, afterSource, linePredicate) {
   return added;
 }
 
-export function findTestCaseLine(rawSource, testName, language = "js") {
-  const lines = rawSource.split(/\r?\n/);
-  const escaped = testName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = language === "python"
-    ? new RegExp(`^\\s*(?:async\\s+)?def\\s+${escaped}\\s*\\(`)
-    : new RegExp(`\\b(?:it|test)(?:\\.each)?\\s*\\(\\s*[\\"']${escaped}[\\"']`);
-  const index = lines.findIndex((line) => pattern.test(line));
-  return index < 0 ? undefined : index + 1;
+export function lineAt(source, offset) {
+  return source.slice(0, offset).split("\n").length;
+}
+
+// Input has already had comments and literal contents masked.
+export function findJsDelimiter(code, start, stops) {
+  const closing = { "(": ")", "[": "]", "{": "}" };
+  const stack = [];
+  for (let index = start; index < code.length; index++) {
+    const char = code[index];
+    if (stack.length === 0 && stops.includes(char)) return index;
+    if (closing[char]) stack.push(closing[char]);
+    else if (char === stack.at(-1)) stack.pop();
+  }
+  return -1;
 }

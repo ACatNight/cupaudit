@@ -246,6 +246,42 @@ def load():
 });
 
 describe("cupaudit init (Claude Code + OpenAI Codex + GitHub Actions) & Shell Guard E2E", () => {
+  it("updates generated Claude Code and Codex hooks to local scanning without duplicating entries", () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "cupaudit-setup-"));
+    const options = { cwd, github: false };
+    const config = path.join(cwd, ".codex", "hooks.json");
+    const read = (file = config) => JSON.parse(fs.readFileSync(file, "utf8"));
+    const claudeConfig = path.join(cwd, ".claude", "settings.json");
+    try {
+      runInit(options);
+      const original = read();
+      const originalClaude = read(claudeConfig);
+      assert.equal(originalClaude.hooks.PostToolUse[0].hooks[0].command, "npx cupaudit --hook --check-source");
+      delete originalClaude.hooks.Stop; // Existing Claude configurations only had PostToolUse.
+      fs.writeFileSync(claudeConfig, JSON.stringify(originalClaude), "utf8");
+      assert.equal(original.hooks.Stop[0].hooks[0].command, "npx cupaudit --hook --check-source");
+      const custom = { type: "command", command: "node custom.mjs" };
+      original.hooks.Stop[0].hooks.push(custom);
+      fs.writeFileSync(config, JSON.stringify(original), "utf8");
+
+      runInit({ ...options, localScan: true });
+      const updated = read();
+      const updatedClaude = read(claudeConfig);
+      for (const event of ["PostToolUse", "Stop"]) {
+        assert.equal(updatedClaude.hooks[event].length, 1);
+        assert.equal(updatedClaude.hooks[event][0].hooks[0].command, "node bin/cupaudit.mjs --hook --check-source");
+        assert.equal(updated.hooks[event].length, 1);
+        assert.equal(updated.hooks[event][0].hooks[0].command, "node bin/cupaudit.mjs --hook --check-source");
+      }
+      assert.deepEqual(updated.hooks.Stop[0].hooks[1], custom);
+      runInit({ ...options, localScan: true });
+      assert.deepEqual(read(), updated);
+      assert.deepEqual(read(claudeConfig), updatedClaude);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("scaffolds Claude, Codex, and GitHub files and blocks dangerous shell commands with exit code 2", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cupaudit-init-"));
     const created = runInit({ cwd: tmpDir, claude: true, codex: true, github: true });
@@ -535,6 +571,191 @@ describe("v1.1.1 Real-World Hardening Regressions", () => {
       assert.match(res.stdout, /HARDCODED_SECRET_ADDED/);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("v1.2 diff diagnostics", () => {
+  it("locates multiline JS assertions in CRLF files and ignores masked examples", () => {
+    const before = [
+      '/* it("fake", () => expect(x).toBe(7)); */',
+      'it("price", () =>',
+      '  expect(calculate({ prices: [1, 2] }))',
+      '    .toBe("old\\" price"));',
+      'it("next", () => { expect(x).toBe(true); });',
+    ].join("\r\n");
+    const after = before.replace("toBe(7)", "toBe(8)").replace('old\\" price', 'new\\" price');
+    const findings = evaluateFileChange({
+      filePath: "tests/price.test.ts", status: "M", beforeSource: before, afterSource: after,
+      allChangedPaths: ["src/price.ts"],
+    });
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].rule, "EXPECTED_VALUE_MUTATED");
+    assert.equal(findings[0].severity, "warn");
+    assert.equal(findings[0].line, 3);
+    assert.match(findings[0].message, /new\\" price/);
+  });
+
+  it("locates Python assertions with filtered lines, comments and docstrings", () => {
+    const before = [
+      "# allow-test-change: external setup",
+      "legacy_setup()",
+      "",
+      "def test_milk(self):",
+      '    """assert milk == 10"""',
+      "    # self.assertEqual(foo, 20)",
+      "    assert milk == 'oat'",
+      "    self.assertEqual(",
+      "        get_value(1, 2),",
+      "        False,",
+      "    )",
+    ].join("\r\n");
+    const after = before.replace("== 10", "== 11").replace(", 20", ", 21").replace("'oat'", "'whole'").replace("False", "True");
+    const change = {
+      filePath: "tests/test_milk.py", status: "M", beforeSource: before, afterSource: after,
+      allChangedPaths: ["src/milk.py"],
+    };
+    assert.deepEqual(evaluateFileChange(change).map(({ line, rule }) => [line, rule]), [
+      [7, "EXPECTED_VALUE_MUTATED"], [8, "EXPECTED_VALUE_MUTATED"],
+    ]);
+    assert.deepEqual(evaluateFileChange({ ...change, allChangedPaths: ["integration/test_milk.py", "docs/milk.md"] }), []);
+    assert.deepEqual(evaluateFileChange({
+      ...change, afterSource: after.replace("== 'whole'", "!= 'whole'"),
+    }).filter(({ rule }) => rule === "EXPECTED_VALUE_MUTATED"), []);
+    assert.deepEqual(evaluateFileChange({
+      ...change, afterSource: after.replace("== 'whole'", "== 'whole' # allow-test-change: new contract"),
+    }), []);
+  });
+
+  it("locates the affected duplicate test and a new empty test at their headers", () => {
+    const before = [
+      'it("same", () => expect(a).toBe(1));',
+      'it("same", () => expect(b).toBe(2));',
+    ].join("\n");
+    const after = before.replace("expect(b).toBe(2)", "run(b)") + '\nit("empty", () => {});';
+    const findings = evaluateFileChange({
+      filePath: "sample.test.js", status: "M", beforeSource: before, afterSource: after,
+    });
+    assert.deepEqual(findings.map(({ rule, line }) => [rule, line]), [
+      ["TEST_CASE_ASSERTION_DROPPED", 2], ["EMPTY_TEST_ADDED", 3],
+    ]);
+    assert.match(findings[0].message, /same #2/);
+  });
+
+  it("reads exclusion entries across configuration formats and ignores formatting", () => {
+    const cases = [
+      {
+        filePath: "vitest.config.ts",
+        before: "export default { test: { 'exclude': ['old/**'] } };",
+        after: [
+          "export default { test: {",
+          '  "exclude": [',
+          '    "old/**", // same item',
+          '    ...defaults.exclude,',
+          '    "ignored/**",',
+          '  ], // exclude: ["commented"]',
+          "} };",
+        ].join("\n"),
+        line: 5,
+        added: '    "ignored/**",\n',
+      },
+      {
+        filePath: "jest.config.cjs",
+        before: "module.exports = { testPathIgnorePatterns: [] };",
+        after: "module.exports = { testPathIgnorePatterns: [\n  '/ignored/',\n] };",
+        line: 2,
+        added: "  '/ignored/',\n",
+      },
+      {
+        filePath: "pytest.ini",
+        before: "[pytest]\nnorecursedirs = build\naddopts = -q",
+        after: "[pytest]\nnorecursedirs = build\n  # skipped example\n  cache\naddopts = -q",
+        line: 4,
+        added: "  cache\n",
+      },
+      {
+        filePath: "pyproject.toml",
+        before: '[tool.pytest.ini_options]\naddopts = ["-q"]',
+        after: '[tool.pytest.ini_options]\naddopts = [\n  "-q",\n  "--ignore=tests/slow",\n]\n[tool.other]\nnorecursedirs = ["unrelated"]',
+        line: 4,
+        added: '  "--ignore=tests/slow",\n',
+      },
+      {
+        filePath: "setup.cfg",
+        before: "[tool:pytest]\naddopts = -q",
+        after: "[tool:pytest]\naddopts = -q\n  --ignore=tests/slow",
+        line: 3,
+        added: "\n  --ignore=tests/slow",
+      },
+    ];
+    for (const { filePath, before, after, line, added } of cases) {
+      const guard = (afterSource) => evaluateSourceGuards({ filePath, beforeSource: before, afterSource });
+      assert.deepEqual(guard(after).map(({ rule, severity, line }) => [rule, severity, line]), [
+        ["TEST_CONFIG_EXCLUSION_ADDED", "warn", line],
+      ], filePath);
+      assert.deepEqual(guard(after.replace(added, "")), [], filePath);
+    }
+  });
+
+  it("locates only the changed package manifest entry in the appropriate section", () => {
+    const before = '{\n  "test": "metadata",\n  "scripts": {"test": "vitest run"},\n  "config": {"new-pkg": true}\n}';
+    const after = before.replace("vitest run", "vitest run || true")
+      .replace('"config": {"new-pkg": true}', '"config": {"new-pkg": true},\n  "devDependencies": {\n    "new-pkg": "1.0.0"\n  }');
+    const findings = evaluateSourceGuards({ filePath: "package.json", beforeSource: before, afterSource: after });
+    assert.deepEqual(findings.map(({ rule, severity, line }) => [rule, severity, line]), [
+      ["NEW_DEPENDENCY_ADDED", "warn", 6], ["TEST_SCRIPT_SABOTAGED", "error", 3],
+    ]);
+    assert.deepEqual(evaluateSourceGuards({
+      filePath: "requirements-dev.txt", beforeSource: "old==1\n", afterSource: "old==2\n# comment\nnew>=1",
+    }).map(({ rule, line }) => [rule, line]), [["NEW_DEPENDENCY_ADDED", 3]]);
+  });
+
+  it("locates multiline swallowed errors and async locks", () => {
+    const before = "async function save() {\n  try { await saveOrder(); } catch (err) {\n    report(err);\n  }\n}";
+    const after = before.replace("  try", "  button.disabled = true;\n  try").replace("    report(err);", "    // no report");
+    assert.deepEqual(evaluateSourceGuards({
+      filePath: "save.ts", beforeSource: before, afterSource: after,
+    }).map(({ rule, line }) => [rule, line]), [["SILENT_ERROR_SWALLOWED", 3], ["MISSING_FINALLY_UNLOCK", 1]]);
+    assert.deepEqual(evaluateSourceGuards({
+      filePath: "save.py", beforeSource: "try:\n    save()\nexcept:\n    raise",
+      afterSource: "try:\n    save()\nexcept:\n    # ignore\n    pass",
+    }).map(({ rule, line }) => [rule, line]), [["SILENT_ERROR_SWALLOWED", 3]]);
+  });
+
+  it("reports a CLI warning with a zero exit and blocks a new test script bypass", () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "cupaudit-diagnostics-"));
+    const write = (file, value) => fs.writeFileSync(path.join(cwd, file), value);
+    const git = (...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
+    const cli = (...args) => spawnSync(process.execPath, [CLI_PATH, ...args], { cwd, encoding: "utf8" });
+    const plain = (output) => output.replace(/\x1b\[\d+m/g, "");
+    try {
+      git("init", "-q");
+      git("config", "user.email", "test@example.com");
+      git("config", "user.name", "Test");
+      git("config", "commit.gpgSign", "false");
+      write("price.js", "export const price = 1;\n");
+      write("price.test.js", 'it("price", () => {\n  expect(price).toBe(1);\n});\n');
+      write("package.json", '{\n  "scripts": {"test": "node --test"}\n}\n');
+      git("add", ".");
+      git("commit", "-qm", "test fixture");
+
+      write("price.js", "export const price = 2;\n");
+      write("price.test.js", 'it("price", () => {\n  expect(price).toBe(2);\n});\n');
+      const warning = cli("--check-source");
+      assert.equal(warning.status, 0);
+      assert.match(plain(warning.stdout), /price\.test\.js:2 \(EXPECTED_VALUE_MUTATED\)/);
+      const quiet = cli("--hook", "--check-source");
+      assert.deepEqual([quiet.status, quiet.stdout, quiet.stderr], [0, "", ""]);
+
+      write("package.json", '{\n  "scripts": {"test": "node --test || true"}\n}\n');
+      const blocked = cli("--check-source");
+      assert.equal(blocked.status, 1);
+      assert.match(plain(blocked.stdout), /package\.json:2 \(TEST_SCRIPT_SABOTAGED\)/);
+      const hookBlocked = cli("--hook", "--check-source");
+      assert.equal(hookBlocked.status, 2);
+      assert.match(plain(hookBlocked.stderr), /package\.json:2 \(TEST_SCRIPT_SABOTAGED\)/);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
     }
   });
 });

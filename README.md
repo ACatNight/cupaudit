@@ -45,6 +45,12 @@ Scanned 2 test file(s) & 2 source/manifest file(s) in 'working' mode:
 
 ## Quick Start
 
+When working on this repository, run `npm run setup` once to create or update
+the Claude Code and Codex CLI hooks. Start either tool from the repository root.
+In Codex CLI, use `/hooks` to review new or changed hooks. In Claude Code,
+accept the project trust prompt if shown. Both tools audit this checkout after
+edits and at the end of each turn. To scan manually, run `npm run audit`.
+
 Requires **Node.js 18+** and **Git**. Zero third-party dependencies (~15 kB).
 
 ```bash
@@ -108,8 +114,6 @@ Run `npx cupaudit brief --clear` when the task is merged.
 | `ASSERTION_WEAKENED` | **BLOCK** | Strict matchers (`toHaveBeenCalledTimes`, `toEqual`, `==`) downgraded to weak matchers (`toHaveBeenCalled`, `toBeTruthy`, `is not None`) |
 | `SELF_MOCK_DETECTED` | **BLOCK** | `vi.mock()` / `jest.mock()` / `@patch()` mocking the module under test |
 | `EXPECTED_VALUE_MUTATED` | **WARN** | Expected literal changes alongside its matching implementation file |
-| `TEST_SCRIPT_SABOTAGED` | **BLOCK** | Test script adds bypass patterns such as `|| true`, `--passWithNoTests`, `exit 0`, or dummy `echo` |
-| `TEST_CONFIG_EXCLUSION_ADDED` | **WARN** | Test config adds an exclusion or ignore rule |
 | `QA_SUPPRESSION_ADDED` | **BLOCK** | Newly added `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `as any`, `eslint-disable`, `biome-ignore`, `# type: ignore`, `# noqa`, `//nolint` |
 | `SNAPSHOT_MODIFIED` | **WARN** | Modified `.snap` files |
 
@@ -122,8 +126,8 @@ Run `npx cupaudit brief --clear` when the task is merged.
 | `SILENT_ERROR_SWALLOWED` | **WARN** | New empty `catch {}` (JS/TS) or `except: pass` (Python) blocks |
 | `MISSING_FINALLY_UNLOCK` | **WARN** | Async submit/loading lock without a `finally` block |
 | `NEW_DEPENDENCY_ADDED` | **WARN** | Newly added packages in `package.json` or `requirements*.txt` (anti-slopsquatting) |
-| `TEST_SCRIPT_SABOTAGED` | **BLOCK** | Test script bypasses the real runner |
-| `TEST_CONFIG_EXCLUSION_ADDED` | **WARN** | Test config excludes additional paths |
+| `TEST_SCRIPT_SABOTAGED` | **BLOCK** | Test script adds bypass patterns such as `|| true`, `--passWithNoTests`, `exit 0`, or dummy `echo` |
+| `TEST_CONFIG_EXCLUSION_ADDED` | **WARN** | Test config adds an exclusion or ignore rule |
 
 Findings include exact `file:line` locations when the changed line can be identified.
 
@@ -138,7 +142,7 @@ Running `npx cupaudit init` installs process-level guardrails (exit code `2`) fo
   - Blocks destructive Git: `git push --force` / `-f` (allows `--force-with-lease`), `git reset --hard`, `git clean -f`
   - Blocks catastrophic deletes: `rm -rf /`, `~`, `..`, `$HOME`
   - Blocks unapproved new package installs (`npm install <pkg>`, `pnpm add <pkg>`, `pip install <pkg>`) to prevent slopsquatting / Agentjacking (allows lockfile `npm install`, `npm ci`, `pip install -r requirements.txt`; override with `CUPAUDIT_ALLOW_INSTALL=1`)
-- **Claude Code** (`.claude/settings.json`): `PreToolUse` (`Bash`) + `PostToolUse` (`Edit|Write|MultiEdit`).
+- **Claude Code** (`.claude/settings.json`): `PreToolUse` (`Bash`) + `PostToolUse` (`Edit|Write|MultiEdit`) + `Stop` final verification.
 - **OpenAI Codex CLI** (`.codex/hooks.json`): `PreToolUse` (`Bash`) + `PostToolUse` (`apply_patch|Edit|Write`) + `Stop` final verification.
   - *First-time setup in Codex*: run `/hooks` in Codex CLI (or **Settings → Hooks** in the Codex desktop app) once to trust `.codex/hooks.json`.
 

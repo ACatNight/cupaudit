@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { collectChangedFiles } from "../src/git.mjs";
 import { evaluateFileChange } from "../src/analyzer.mjs";
 import { evaluateSourceGuards } from "../src/source-guard.mjs";
@@ -167,8 +169,11 @@ async function main() {
   }
 
   if (opts.command === "init") {
+    const cwd = process.cwd();
+    const packageRoot = fileURLToPath(new URL("../", import.meta.url));
     const created = runInit({
-      cwd: process.cwd(),
+      cwd,
+      localScan: path.relative(cwd, packageRoot) === "",
       claude: opts.initClaude,
       codex: opts.initCodex,
       github: opts.initGithub,
@@ -182,9 +187,6 @@ async function main() {
         `\n${YELLOW}Note for OpenAI Codex:${RESET} Run ${BOLD}/hooks${RESET} in Codex CLI (or Settings > Hooks in the desktop app) once to trust ${CYAN}.codex/hooks.json${RESET}.`
       );
     }
-    console.log(
-      `\n${DIM}Guards active: blocks --no-verify, destructive git, dangerous rm -rf, unapproved installs, and test/code regressions.${RESET}\n`
-    );
     process.exit(0);
   }
 

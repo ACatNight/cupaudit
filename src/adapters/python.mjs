@@ -9,6 +9,7 @@
  * - Detects QA suppression comments (`# type: ignore`, `# noqa`, `# pylint: disable`)
  */
 import path from "node:path";
+import { findJsDelimiter, lineAt } from "../line-diff.mjs";
 
 function isPyAllowCommentLine(line) {
   const idx = line.search(/#\s*allow-test-change\b/i);
@@ -68,7 +69,7 @@ export function stripPyCommentsAndStrings(source) {
       i += 3;
       while (i < len && source.slice(i, i + 3) !== delim) {
         if (source[i] === "\\") {
-          out += "  ";
+          out += source[i + 1] === "\n" ? " \n" : " ".repeat(Math.min(2, len - i));
           i += 2;
           continue;
         }
@@ -88,7 +89,7 @@ export function stripPyCommentsAndStrings(source) {
       i++;
       while (i < len && source[i] !== "\n") {
         if (source[i] === "\\") {
-          out += "  ";
+          out += source[i + 1] === "\n" ? " \n" : " ".repeat(Math.min(2, len - i));
           i += 2;
           continue;
         }
@@ -154,10 +155,12 @@ function countPyAssertionsInCode(code) {
  * Extract per-test-case assertion counts using Python indentation boundaries,
  * and record which test cases contain an explicit `# allow-test-change` comment.
  */
-function extractPyTestCases(rawSource, strippedCode) {
+function extractPyTestCases(rawSource, filteredRaw, strippedCode) {
   const lines = strippedCode.split(/\r?\n/);
   const rawLines = rawSource.split(/\r?\n/);
-  const testCases = {};
+  const testCases = Object.create(null);
+  const testCaseLines = Object.create(null);
+  const filteredLines = filteredRaw.split("\n");
   const whitelistedTestCases = new Set();
   const expectedLiterals = [];
   const seenNames = new Map();
@@ -190,14 +193,25 @@ function extractPyTestCases(rawSource, strippedCode) {
 
     const bodyText = bodyLines.join("\n");
     testCases[key] = countPyAssertionsInCode(bodyText);
-    const literalPattern = /(?:assert\s+[^=\n]+==\s*|self\.assertEqual\s*\([^,\n]+,\s*)(["'][^"'\n]*["']|-?\d+(?:\.\d+)?|True|False)/g;
-    let literalMatch;
-    while ((literalMatch = literalPattern.exec(rawLines.slice(i + 1, endLine + 1).join("\n"))) !== null) {
+    testCaseLines[key] = i + 1;
+    const rawBody = filteredLines.slice(i + 1, endLine + 1).join("\n");
+    for (const assertion of bodyText.matchAll(/^[ \t]*assert[ \t]+|\bself\.assertEqual\s*\(/gm)) {
+      const argsStart = assertion.index + assertion[0].length;
+      const isMethod = assertion[0].endsWith("(");
+      const separator = findJsDelimiter(bodyText, argsStart, isMethod ? ",)" : "=\n");
+      if (separator < 0 || (isMethod ? bodyText[separator] !== "," : bodyText.slice(separator, separator + 2) !== "==")) continue;
+      const start = separator + (isMethod ? 1 : 2);
+      const literalPattern = isMethod
+        ? /^\s*(" *"|' *'|-?\d+(?:\.\d+)?|True|False)\s*(?=[,)])/
+        : /^[ \t]*(" *"|' *'|-?\d+(?:\.\d+)?|True|False)[ \t]*(?=[,;\n]|$)/;
+      const literalMatch = literalPattern.exec(bodyText.slice(start));
+      if (!literalMatch) continue;
+      const offset = start + literalMatch[0].indexOf(literalMatch[1]);
       expectedLiterals.push({
         testName: key,
-        line: i + 2 + rawLines.slice(i + 1, i + 1).join("\n").split(/\r?\n/).length,
-        matcher: "assert",
-        literal: literalMatch[1],
+        line: i + 1 + lineAt(bodyText, assertion.index),
+        matcher: isMethod ? "assertEqual" : "assert",
+        literal: rawBody.slice(offset, offset + literalMatch[1].length),
       });
     }
 
@@ -210,7 +224,7 @@ function extractPyTestCases(rawSource, strippedCode) {
     }
   }
 
-  return { testCases, whitelistedTestCases, expectedLiterals };
+  return { testCases, testCaseLines, whitelistedTestCases, expectedLiterals };
 }
 
 export function extractPythonSnapshot(rawSource, filePath = "") {
@@ -257,7 +271,7 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     countMatches(code, /^\s*assert\s+True\b/gm) +
     countMatches(code, /\bself\.assert(?:IsNotNone|True)\s*\(/g);
 
-  const { testCases, whitelistedTestCases, expectedLiterals } = extractPyTestCases(rawSource, code);
+  const { testCases, testCaseLines, whitelistedTestCases, expectedLiterals } = extractPyTestCases(rawSource, filteredRaw, code);
 
   return {
     language: "python",
@@ -270,6 +284,7 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     selfMocks: detectPySelfMocks(filteredRaw, filePath),
     qaSuppressions: countPyQaSuppressions(filteredRaw),
     testCases,
+    testCaseLines,
     whitelistedTestCases,
     whitelistCount,
     hasFileIgnore,

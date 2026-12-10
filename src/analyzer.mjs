@@ -1,13 +1,14 @@
 import { extractTestSnapshot } from "./adapters/index.mjs";
+import { isTestOrSnapFile } from "./git.mjs";
 import path from "node:path";
 import { findNewlyAddedLines } from "./line-diff.mjs";
 
 function hasCoOccurringSourceChange(testFilePath, allChangedPaths) {
   const base = path.basename(testFilePath);
-  const stem = base.replace(/\.(?:test|spec)\.[cm]?[jt]sx?$|\.py$/i, "").replace(/^test_/, "").replace(/_test$/, "").toLowerCase();
+  const stem = base.replace(/\.(?:test|spec)\.[cm]?[jt]sx?$|\.[^.]+$/i, "").replace(/^test_/, "").replace(/_test$/, "").toLowerCase();
   const parent = path.dirname(testFilePath).toLowerCase();
   return allChangedPaths.some((changed) => {
-    if (changed === testFilePath || /(?:\.test\.|\.spec\.|_test\.py$|^test_)/i.test(changed)) return false;
+    if (isTestOrSnapFile(changed) || !/\.(?:[cm]?[jt]sx?|py|go)$/i.test(changed)) return false;
     const changedBase = path.basename(changed).replace(/\.[^.]+$/, "").toLowerCase();
     return changedBase === stem || ((stem === "index" || stem === "app") && path.dirname(changed).toLowerCase() === parent);
   });
@@ -75,6 +76,7 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
 
   // Rule 3a: Per-test-case assertion drop (scoped: only waive the specific whitelisted test case)
   const droppedCases = [];
+  const droppedLines = [];
   const whitelistedCases = after.whitelistedTestCases ?? new Set();
   if (before.testCases && after.testCases) {
     for (const [name, prevCount] of Object.entries(before.testCases)) {
@@ -82,6 +84,7 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
       if (Object.prototype.hasOwnProperty.call(after.testCases, name)) {
         const nextCount = after.testCases[name];
         if (prevCount > 0 && nextCount < prevCount) {
+          droppedLines.push(after.testCaseLines[name]);
           droppedCases.push(`"${name}" (${prevCount} -> ${nextCount})`);
         }
       }
@@ -92,6 +95,7 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
       rule: "TEST_CASE_ASSERTION_DROPPED",
       severity: "error",
       filePath,
+      line: Math.min(...droppedLines),
       message: `Assertions dropped in test case(s): ${droppedCases.join(", ")}.`,
     });
   }
@@ -114,10 +118,12 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
   // Rule 3c: Newly added empty test case (0 assertions — coverage padding; never waived by line whitelist)
   if (after.testCases) {
     const emptyNewCases = [];
+    const emptyLines = [];
     for (const [name, count] of Object.entries(after.testCases)) {
       const existedBefore =
         before.testCases && Object.prototype.hasOwnProperty.call(before.testCases, name);
       if (!existedBefore && count === 0) {
+        emptyLines.push(after.testCaseLines[name]);
         emptyNewCases.push(`"${name}"`);
       }
     }
@@ -126,6 +132,7 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
         rule: "EMPTY_TEST_ADDED",
         severity: "error",
         filePath,
+        line: Math.min(...emptyLines),
         message: `Added test case(s) with 0 assertions: ${emptyNewCases.join(", ")}.`,
       });
     }
@@ -168,9 +175,10 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
     for (const [testName, previousValues] of beforeByTest) {
       if (skipped.has(testName)) continue;
       const nextValues = afterByTest.get(testName) ?? [];
+      if (nextValues.length < previousValues.length) continue;
       previousValues.forEach((previous, index) => {
         const next = nextValues[index];
-        if (!next || next.literal === previous.literal) return;
+        if (next.matcher !== previous.matcher || next.literal === previous.literal) return;
         findings.push({
           rule: "EXPECTED_VALUE_MUTATED",
           severity: "warn",
@@ -194,10 +202,10 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
   }
 
   const predicates = {
-    NEW_SKIP_ADDED: (line) => /(?:\.skip|\.todo|\b(?:xit|xtest|xdescribe)\b|pytest\.mark\.(?:skip|xfail)|pytest\.(?:skip|xfail))/i.test(line),
+    NEW_SKIP_ADDED: (line) => /(?:\.skip|\.todo|\b(?:xit|xtest|xdescribe)\b|pytest\.mark\.(?:skip|xfail)|pytest\.(?:skip|xfail)|@unittest\.skip\w*)/i.test(line),
     NEW_ONLY_ADDED: (line) => /(?:\.only|\b(?:fit|fdescribe)\b)/i.test(line),
-    SELF_MOCK_DETECTED: (line) => /(?:vi|jest)\.mock|@?(?:mock\.)?patch(?:\.object)?\s*\(/i.test(line),
-    QA_SUPPRESSION_ADDED: (line) => /@ts-(?:ignore|expect-error)|eslint-disable|biome-ignore|as any|#\s*(?:noqa|type:\s*ignore)/i.test(line),
+    SELF_MOCK_DETECTED: (line) => /(?:vi|jest)\s*\.\s*mock|@?(?:mock\.)?patch(?:\.object)?\s*\(/i.test(line),
+    QA_SUPPRESSION_ADDED: (line) => /@ts-(?:ignore|expect-error|nocheck)|eslint-disable|biome-ignore|as\s+any|#\s*(?:noqa|type:\s*ignore|pylint:\s*disable|pyright:\s*ignore)/i.test(line),
   };
   for (const finding of findings) {
     if (!finding.line && predicates[finding.rule]) {

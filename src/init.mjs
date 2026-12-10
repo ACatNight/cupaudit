@@ -130,13 +130,31 @@ function readJsonSafe(filePath) {
   }
 }
 
+const PACKAGE_SCAN = "npx cupaudit --hook --check-source";
+const LOCAL_SCAN = "node bin/cupaudit.mjs --hook --check-source";
+
+function configureScan(groups, entry) {
+  const generated = entry.hooks[0];
+  const existing = groups.flatMap((group) => group.hooks ?? []).find((hook) =>
+    hook.statusMessage === generated.statusMessage &&
+    (hook.command === PACKAGE_SCAN || hook.command === LOCAL_SCAN)
+  );
+  if (existing) {
+    existing.command = generated.command;
+  } else if (!groups.some((group) => (group.hooks ?? []).some((hook) => hook.command === generated.command))) {
+    groups.push(entry);
+  }
+}
+
 export function runInit({
   cwd = process.cwd(),
   claude = true,
   codex = true,
   github = true,
+  localScan = false,
 } = {}) {
   const created = [];
+  const scanCommand = localScan ? LOCAL_SCAN : PACKAGE_SCAN;
 
   if (claude) {
     const claudeDir = path.join(cwd, ".claude");
@@ -165,17 +183,15 @@ export function runInit({
       });
     }
 
-    if (!JSON.stringify(settings.hooks.PostToolUse).includes("cupaudit --hook")) {
-      settings.hooks.PostToolUse.push({
-        matcher: "Edit|Write|MultiEdit",
-        hooks: [
-          {
-            type: "command",
-            command: "npx cupaudit --hook --check-source",
-          },
-        ],
-      });
-    }
+    configureScan(settings.hooks.PostToolUse, {
+      matcher: "Edit|Write|MultiEdit",
+      hooks: [{ type: "command", command: scanCommand }],
+    });
+
+    settings.hooks.Stop = settings.hooks.Stop || [];
+    configureScan(settings.hooks.Stop, {
+      hooks: [{ type: "command", command: scanCommand, timeout: 30 }],
+    });
 
     fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n", "utf8");
     created.push(".claude/settings.json");
@@ -213,31 +229,27 @@ export function runInit({
       });
     }
 
-    if (!JSON.stringify(codexHooks.hooks.PostToolUse).includes("cupaudit --hook")) {
-      codexHooks.hooks.PostToolUse.push({
-        matcher: "apply_patch|Edit|Write",
-        hooks: [
-          {
-            type: "command",
-            command: "npx cupaudit --hook --check-source",
-            statusMessage: "cupaudit scanning test & code diff",
-          },
-        ],
-      });
-    }
+    configureScan(codexHooks.hooks.PostToolUse, {
+      matcher: "apply_patch|Edit|Write",
+      hooks: [
+        {
+          type: "command",
+          command: scanCommand,
+          statusMessage: "cupaudit scanning test & code diff",
+        },
+      ],
+    });
 
-    if (!JSON.stringify(codexHooks.hooks.Stop).includes("cupaudit --hook")) {
-      codexHooks.hooks.Stop.push({
-        hooks: [
-          {
-            type: "command",
-            command: "npx cupaudit --hook --check-source",
-            timeout: 30,
-            statusMessage: "cupaudit final verification before stop",
-          },
-        ],
-      });
-    }
+    configureScan(codexHooks.hooks.Stop, {
+      hooks: [
+        {
+          type: "command",
+          command: scanCommand,
+          timeout: 30,
+          statusMessage: "cupaudit final verification before stop",
+        },
+      ],
+    });
 
     fs.writeFileSync(hooksJsonPath, JSON.stringify(codexHooks, null, 2) + "\n", "utf8");
     created.push(".codex/hooks.json");

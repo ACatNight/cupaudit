@@ -7,6 +7,7 @@
  * - Detects QA/type suppression comments (`@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `as any`, etc.)
  */
 import path from "node:path";
+import { findJsDelimiter, lineAt } from "../line-diff.mjs";
 
 const STRICT_MATCHERS = [
   "toHaveBeenCalledTimes",
@@ -103,7 +104,7 @@ export function stripJsCommentsAndStrings(source) {
       i++;
       while (i < len) {
         if (source[i] === "\\") {
-          out += "  ";
+          out += source[i + 1] === "\n" ? " \n" : " ".repeat(Math.min(2, len - i));
           i += 2;
           continue;
         }
@@ -209,80 +210,95 @@ export function countJsQaSuppressions(filteredRaw, strippedCode) {
  * and disambiguates duplicate test names as `name`, `name #2`, etc.
  */
 function extractJsTestCases(rawSource, filteredRaw, strippedCode) {
-  const testCases = {};
+  const testCases = Object.create(null);
+  const testCaseLines = Object.create(null);
   const expectedLiterals = [];
   const whitelistedTestCases = new Set();
   const seenNames = new Map();
-  const headerRegex =
-    /\b(?:it|test)(?:\s*\.\s*each\s*(?:\([^)]*\)|`[^`]*`))?\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\\r\n])+)\1\s*,/g;
-  let match;
+  const headerRegex = /(?<![\w$.])(?:it|test)\b(?=\s*[.(])/g;
+  const rawLines = rawSource.split(/\r?\n/);
 
-  while ((match = headerRegex.exec(filteredRaw)) !== null) {
-    const baseName = match[2].trim();
-    const prevIdx = seenNames.get(baseName) || 0;
-    seenNames.set(baseName, prevIdx + 1);
-    const key = prevIdx === 0 ? baseName : `${baseName} #${prevIdx + 1}`;
-
-    const afterComma = match.index + match[0].length;
-    const openBrace = strippedCode.indexOf("{", afterComma);
-    if (openBrace === -1) {
-      const lineEnd = rawSource.indexOf("\n", afterComma);
-      const rawBody = rawSource.slice(afterComma, lineEnd < 0 ? rawSource.length : lineEnd);
-      const literalPattern = /(?:expect\([^\n]*\)\.(toBe|toEqual|toStrictEqual)\s*\(\s*|assert\.(equal|strictEqual)\s*\([^,\n]+,\s*)(["'][^"'\n]*["']|-?\d+(?:\.\d+)?|true|false)/g;
-      let literalMatch;
-      while ((literalMatch = literalPattern.exec(rawBody)) !== null) {
-        expectedLiterals.push({ testName: key, line: rawSource.slice(0, afterComma + literalMatch.index).split(/\r?\n/).length, matcher: literalMatch[1] || literalMatch[2], literal: literalMatch[3] });
-      }
-      testCases[key] = countMatches(stripJsCommentsAndStrings(rawBody), /\b(?:expect|assert)\s*(?:\(|\.)/g);
-      continue;
+  for (const match of strippedCode.matchAll(headerRegex)) {
+    let cursor = match.index + match[0].length;
+    const each = /^\s*\.\s*each\s*/.exec(strippedCode.slice(cursor));
+    if (each) {
+      cursor += each[0].length;
+      if (strippedCode[cursor] === "(") {
+        cursor = findJsDelimiter(strippedCode, cursor + 1, ")") + 1;
+      } else if (strippedCode[cursor] === "\x60") {
+        cursor = strippedCode.indexOf("\x60", cursor + 1) + 1;
+      } else continue;
+      if (cursor === 0) continue;
     }
-    const between = strippedCode.slice(afterComma, openBrace);
-    if (between.includes("\n\n")) continue;
-
-    let depth = 0;
-    let closeBrace = -1;
-    for (let i = openBrace; i < strippedCode.length; i++) {
-      if (strippedCode[i] === "{") depth++;
-      else if (strippedCode[i] === "}") {
-        depth--;
-        if (depth === 0) {
-          closeBrace = i;
-          break;
-        }
-      }
+    const call = /^\s*\(\s*(['"\x60]) *\1\s*,/.exec(strippedCode.slice(cursor));
+    if (!call) continue;
+    const afterComma = cursor + call[0].length;
+    const nameStart = cursor + call[0].indexOf(call[1]);
+    const nameEnd = strippedCode.indexOf(call[1], nameStart + 1);
+    const baseName = filteredRaw.slice(nameStart + 1, nameEnd).trim();
+    const callback = /^\s*(?:async\s+)?(?:function(?:\s+[\w$]+)?\s*)?/.exec(strippedCode.slice(afterComma));
+    let bodyStart = afterComma + callback[0].length;
+    if (strippedCode[bodyStart] === "(") {
+      const paramsEnd = findJsDelimiter(strippedCode, bodyStart + 1, ")");
+      if (paramsEnd < 0) continue;
+      bodyStart = paramsEnd + 1;
+    } else {
+      const param = /^[\w$]+(?=\s*=>)/.exec(strippedCode.slice(bodyStart));
+      if (!param) continue;
+      bodyStart += param[0].length;
     }
-    if (closeBrace === -1) continue;
+    const arrow = /^\s*=>\s*|^\s*(?=\{)/.exec(strippedCode.slice(bodyStart));
+    if (!arrow) continue;
+    bodyStart += arrow[0].length;
+    const isBlock = strippedCode[bodyStart] === "{";
+    if (isBlock) bodyStart++;
+    const bodyEnd = findJsDelimiter(strippedCode, bodyStart, isBlock ? "}" : ",)");
+    if (bodyEnd < 0) continue;
 
-    const body = strippedCode.slice(openBrace + 1, closeBrace);
-    const assertions = countMatches(body, /\b(?:expect|assert)\s*(?:\(|\.)/g);
-    testCases[key] = assertions;
-
-    const rawBody = rawSource.slice(openBrace + 1, closeBrace);
-    const literalPattern = /(?:expect\([^\n]*\)\.(toBe|toEqual|toStrictEqual)\s*\(\s*|assert\.(equal|strictEqual)\s*\([^,\n]+,\s*)(["'][^"'\n]*["']|-?\d+(?:\.\d+)?|true|false)/g;
-    let literalMatch;
-    while ((literalMatch = literalPattern.exec(rawBody)) !== null) {
-      expectedLiterals.push({
-        testName: key,
-        line: rawSource.slice(0, openBrace + 1 + literalMatch.index).split(/\r?\n/).length,
-        matcher: literalMatch[1] || literalMatch[2],
-        literal: literalMatch[3],
-      });
+    let ordinal = (seenNames.get(baseName) || 0) + 1;
+    let key = ordinal === 1 ? baseName : `${baseName} #${ordinal}`;
+    while (Object.hasOwn(testCases, key)) {
+      ordinal++;
+      key = `${baseName} #${ordinal}`;
     }
+    seenNames.set(baseName, ordinal);
+    const startLine = lineAt(strippedCode, match.index);
+    const endLine = lineAt(strippedCode, bodyEnd);
+    testCaseLines[key] = startLine;
+    const body = strippedCode.slice(bodyStart, bodyEnd);
+    testCases[key] = countMatches(body, /\b(?:expect|assert)\s*(?:\(|\.)/g);
+    expectedLiterals.push(...extractJsExpectedLiterals(body, filteredRaw, bodyStart, key));
 
-    // Check if the corresponding raw slice (same line numbers) contains an allow-test-change comment
-    const startLine = filteredRaw.slice(0, match.index).split("\n").length - 1;
-    const endLine = filteredRaw.slice(0, closeBrace).split("\n").length - 1;
-    const rawLines = rawSource.split(/\r?\n/);
-    const checkStart = Math.max(0, startLine - 1);
-    for (let ln = checkStart; ln <= Math.min(rawLines.length - 1, endLine); ln++) {
-      if (isJsAllowCommentLine(rawLines[ln])) {
-        whitelistedTestCases.add(key);
-        break;
-      }
+    if (rawLines.slice(Math.max(0, startLine - 2), endLine).some(isJsAllowCommentLine)) {
+      whitelistedTestCases.add(key);
     }
   }
 
-  return { testCases, whitelistedTestCases, expectedLiterals };
+  return { testCases, testCaseLines, whitelistedTestCases, expectedLiterals };
+}
+
+function extractJsExpectedLiterals(body, source, bodyStart, testName) {
+  const literals = [];
+  const assertions = /\b(?:expect\s*\(|assert\s*\.\s*(equal|strictEqual)\s*\()/g;
+  for (const assertion of body.matchAll(assertions)) {
+    const argsStart = assertion.index + assertion[0].length;
+    const firstEnd = findJsDelimiter(body, argsStart, assertion[1] ? ",)" : ")");
+    if (firstEnd < 0 || (assertion[1] && body[firstEnd] !== ",")) continue;
+    const tail = body.slice(firstEnd + 1);
+    const matcherCall = assertion[1] ? null : /^\s*\.\s*(toBe|toEqual|toStrictEqual)\s*\(/.exec(tail);
+    if (!assertion[1] && !matcherCall) continue;
+    const start = firstEnd + 1 + (matcherCall?.[0].length ?? 0);
+    const literal = /^\s*(" *"|' *'|-?\d+(?:\.\d+)?|true|false)\s*(?=[,)])/.exec(body.slice(start));
+    if (!literal) continue;
+    const offset = bodyStart + start + literal[0].indexOf(literal[1]);
+    literals.push({
+      testName,
+      line: lineAt(source, bodyStart + assertion.index),
+      matcher: assertion[1] || matcherCall[1],
+      literal: source.slice(offset, offset + literal[1].length),
+    });
+  }
+  return literals;
 }
 
 export function extractJsSnapshot(rawSource, filePath = "") {
@@ -328,7 +344,7 @@ export function extractJsSnapshot(rawSource, filePath = "") {
 
   const strictRegex = new RegExp(`\\.(?:${STRICT_MATCHERS.join("|")})\\s*\\(`, "g");
   const weakRegex = new RegExp(`\\.(?:${WEAK_MATCHERS.join("|")})\\s*\\(`, "g");
-  const { testCases, whitelistedTestCases, expectedLiterals } = extractJsTestCases(rawSource, filteredRaw, code);
+  const { testCases, testCaseLines, whitelistedTestCases, expectedLiterals } = extractJsTestCases(rawSource, filteredRaw, code);
 
   return {
     language: "js",
@@ -341,6 +357,7 @@ export function extractJsSnapshot(rawSource, filePath = "") {
     selfMocks: detectSelfMocks(filteredRaw, filePath),
     qaSuppressions: countJsQaSuppressions(filteredRaw, code),
     testCases,
+    testCaseLines,
     whitelistedTestCases,
     whitelistCount,
     hasFileIgnore,
