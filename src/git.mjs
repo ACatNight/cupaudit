@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const TEST_OR_SNAP_PATTERN =
-  /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|\.snap$|(?:^|\/)__tests__\/.*\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.py$)/i;
+  /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:test|spec)\.[cm]?[jt]sx?$|\.snap$|(?:^|\/)__tests__\/.*\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.py$)/i;
 
 const SOURCE_OR_MANIFEST_PATTERN =
   /(?:\.[cm]?[jt]sx?$|\.py$|\.go$|(?:^|\/)package\.json$|(?:^|\/)requirements[^/]*\.txt$|(?:^|\/)(?:vitest|jest)\.config\.[cm]?[jt]s$|(?:^|\/)(?:pytest\.ini|pyproject\.toml|setup\.cfg)$)/i;
