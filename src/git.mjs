@@ -5,7 +5,10 @@ import path from "node:path";
 const TEST_OR_SNAP_PATTERN =
   /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|\.snap$|(?:^|\/)__tests__\/.*\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.py$)/i;
 
-const JS_SOURCE_PATTERN = /\.[cm]?[jt]sx?$/i;
+const SOURCE_OR_MANIFEST_PATTERN =
+  /(?:\.[cm]?[jt]sx?$|\.py$|\.go$|(?:^|\/)package\.json$|(?:^|\/)requirements[^/]*\.txt$)/i;
+
+const MAX_UNTRACKED_BYTES = 1024 * 1024; // 1 MB safety cap
 
 function runGit(args, cwd) {
   try {
@@ -24,7 +27,7 @@ export function isTestOrSnapFile(filePath) {
 }
 
 export function isSourceFile(filePath) {
-  return JS_SOURCE_PATTERN.test(filePath) && !isTestOrSnapFile(filePath);
+  return SOURCE_OR_MANIFEST_PATTERN.test(filePath) && !isTestOrSnapFile(filePath);
 }
 
 export function collectChangedFiles({
@@ -43,45 +46,84 @@ export function collectChangedFiles({
   }
 
   const raw = runGit(diffArgs, cwd).trim();
-  if (!raw) return { testFiles: [], sourceFiles: [] };
-
   const testFiles = [];
   const sourceFiles = [];
+  const allChangedPaths = [];
+  const seenPaths = new Set();
 
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const parts = line.split("\t");
-    const status = parts[0].trim()[0];
-    const filePath = status === "R" ? parts[2] : parts[1];
-    const oldPath = parts[1];
-    if (!filePath) continue;
+  if (raw) {
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const parts = line.split("\t");
+      const status = parts[0].trim()[0];
+      const filePath = status === "R" ? parts[2] : parts[1];
+      const oldPath = parts[1];
+      if (!filePath) continue;
 
-    const isTest = isTestOrSnapFile(filePath);
-    const isSrc = includeSource && isSourceFile(filePath);
-    if (!isTest && !isSrc) continue;
+      seenPaths.add(filePath);
+      allChangedPaths.push(filePath);
 
-    let beforeSource = "";
-    if (status !== "A") {
-      const ref = mode === "base" ? base : "HEAD";
-      beforeSource = runGit(["show", `${ref}:${oldPath}`], cwd);
-    }
+      const isTest = isTestOrSnapFile(filePath);
+      const isSrc = includeSource && isSourceFile(filePath);
+      if (!isTest && !isSrc) continue;
 
-    let afterSource = "";
-    if (status !== "D") {
-      if (mode === "staged") {
-        afterSource = runGit(["show", `:${filePath}`], cwd);
-      } else if (mode === "base") {
-        afterSource = runGit(["show", `HEAD:${filePath}`], cwd);
-      } else {
-        const abs = path.resolve(cwd, filePath);
-        afterSource = fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : "";
+      let beforeSource = "";
+      if (status !== "A") {
+        const ref = mode === "base" ? base : "HEAD";
+        beforeSource = runGit(["show", `${ref}:${oldPath}`], cwd);
       }
-    }
 
-    const entry = { filePath, status, beforeSource, afterSource };
-    if (isTest) testFiles.push(entry);
-    else if (isSrc) sourceFiles.push(entry);
+      let afterSource = "";
+      if (status !== "D") {
+        if (mode === "staged") {
+          afterSource = runGit(["show", `:${filePath}`], cwd);
+        } else if (mode === "base") {
+          afterSource = runGit(["show", `HEAD:${filePath}`], cwd);
+        } else {
+          const abs = path.resolve(cwd, filePath);
+          afterSource = fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : "";
+        }
+      }
+
+      const entry = { filePath, status, beforeSource, afterSource };
+      if (isTest) testFiles.push(entry);
+      else if (isSrc) sourceFiles.push(entry);
+    }
   }
 
-  return { testFiles, sourceFiles };
+  // In working mode, also include newly created untracked files (excluding .gitignore & .cupaudit/)
+  if (mode === "working") {
+    const untrackedRaw = runGit(["ls-files", "--others", "--exclude-standard"], cwd).trim();
+    if (untrackedRaw) {
+      for (const filePath of untrackedRaw.split(/\r?\n/)) {
+        const clean = filePath.trim();
+        if (!clean || seenPaths.has(clean)) continue;
+        if (clean.startsWith(".cupaudit/") || clean.startsWith(".codex/") || clean.startsWith(".claude/")) {
+          continue;
+        }
+        seenPaths.add(clean);
+        allChangedPaths.push(clean);
+
+        const isTest = isTestOrSnapFile(clean);
+        const isSrc = includeSource && isSourceFile(clean);
+        if (!isTest && !isSrc) continue;
+
+        const abs = path.resolve(cwd, clean);
+        if (!fs.existsSync(abs)) continue;
+        const stat = fs.statSync(abs);
+        if (!stat.isFile() || stat.size > MAX_UNTRACKED_BYTES) continue;
+
+        const entry = {
+          filePath: clean,
+          status: "A",
+          beforeSource: "",
+          afterSource: fs.readFileSync(abs, "utf8"),
+        };
+        if (isTest) testFiles.push(entry);
+        else if (isSrc) sourceFiles.push(entry);
+      }
+    }
+  }
+
+  return { testFiles, sourceFiles, allChangedPaths };
 }

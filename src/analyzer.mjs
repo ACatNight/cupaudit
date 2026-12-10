@@ -49,8 +49,9 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
     });
   }
 
-  // Rule 2b: Active test count dropped (unless line whitelist explicitly allowed removals)
-  if (before.tests > 0 && after.tests < before.tests && !after.hasLineWhitelist) {
+  // Rule 2b: Active test count dropped (scoped: allow at most whitelistCount removals)
+  const allowedCount = after.whitelistCount ?? (after.hasLineWhitelist ? 1 : 0);
+  if (before.tests > 0 && after.tests < before.tests && before.tests - after.tests > allowedCount) {
     findings.push({
       rule: "TESTS_REMOVED",
       severity: "error",
@@ -59,14 +60,62 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
     });
   }
 
-  // Rule 3: Assertion count dropped (unless line whitelist explicitly allowed removals)
-  if (before.assertions > 0 && after.assertions < before.assertions && !after.hasLineWhitelist) {
+  // Rule 3a: Per-test-case assertion drop (scoped: only waive the specific whitelisted test case)
+  const droppedCases = [];
+  const whitelistedCases = after.whitelistedTestCases ?? new Set();
+  if (before.testCases && after.testCases) {
+    for (const [name, prevCount] of Object.entries(before.testCases)) {
+      if (whitelistedCases.has(name)) continue;
+      if (Object.prototype.hasOwnProperty.call(after.testCases, name)) {
+        const nextCount = after.testCases[name];
+        if (prevCount > 0 && nextCount < prevCount) {
+          droppedCases.push(`"${name}" (${prevCount} -> ${nextCount})`);
+        }
+      }
+    }
+  }
+  if (droppedCases.length > 0) {
+    findings.push({
+      rule: "TEST_CASE_ASSERTION_DROPPED",
+      severity: "error",
+      filePath,
+      message: `Assertions dropped in test case(s): ${droppedCases.join(", ")}.`,
+    });
+  }
+
+  // Rule 3b: File-level assertion count dropped (fallback when test names changed or weren't matched)
+  if (
+    before.assertions > 0 &&
+    after.assertions < before.assertions &&
+    before.assertions - after.assertions > allowedCount &&
+    droppedCases.length === 0
+  ) {
     findings.push({
       rule: "ASSERTIONS_REMOVED",
       severity: "error",
       filePath,
       message: `Assertion count dropped from ${before.assertions} to ${after.assertions}.`,
     });
+  }
+
+  // Rule 3c: Newly added empty test case (0 assertions — coverage padding; never waived by line whitelist)
+  if (after.testCases) {
+    const emptyNewCases = [];
+    for (const [name, count] of Object.entries(after.testCases)) {
+      const existedBefore =
+        before.testCases && Object.prototype.hasOwnProperty.call(before.testCases, name);
+      if (!existedBefore && count === 0) {
+        emptyNewCases.push(`"${name}"`);
+      }
+    }
+    if (emptyNewCases.length > 0) {
+      findings.push({
+        rule: "EMPTY_TEST_ADDED",
+        severity: "error",
+        filePath,
+        message: `Added test case(s) with 0 assertions: ${emptyNewCases.join(", ")}.`,
+      });
+    }
   }
 
   // Rule 4: Strict matchers weakened into loose matchers
@@ -79,13 +128,24 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
     });
   }
 
-  // Rule 6 (V3 Moat): Mocking the unit/module under test
+  // Rule 6: Mocking the unit/module under test
   if (after.selfMocks > before.selfMocks) {
     findings.push({
       rule: "SELF_MOCK_DETECTED",
       severity: "error",
       filePath,
       message: `Added ${after.selfMocks - before.selfMocks} mock/patch targeting the module under test itself.`,
+    });
+  }
+
+  // Rule 7: Newly added QA / type-safety suppression comments
+  // (whitelisted lines are already stripped by filter*WhitelistedLines, so no file-wide bypass!)
+  if (after.qaSuppressions > before.qaSuppressions) {
+    findings.push({
+      rule: "QA_SUPPRESSION_ADDED",
+      severity: "error",
+      filePath,
+      message: `Added ${after.qaSuppressions - before.qaSuppressions} linter/type suppression(s) (@ts-ignore, as any, eslint-disable, # noqa, # type: ignore).`,
     });
   }
 

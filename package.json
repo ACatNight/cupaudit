@@ -1,11 +1,7 @@
 {
   "name": "cupaudit",
-  "version": "1.0.0",
-  "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org/"
-  },
-  "description": "Zero-dependency AI test-tampering & silent-bug guard for JS/TS (Vitest/Jest) and Python (pytest), with Claude Code Hook & GitHub Actions scaffolding.",
+  "version": "1.1.0",
+  "description": "Zero-dependency AI coding guardrail for Claude Code, OpenAI Codex, Git hooks, and CI — catches test tampering, QA suppressions, swallowed errors, secret leaks, and destructive shell commands.",
   "type": "module",
   "bin": {
     "cupaudit": "bin/cupaudit.mjs"
@@ -14,6 +10,10 @@
     "bin",
     "src"
   ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "scripts": {
     "test": "node --test test/cupaudit.test.mjs"
   },
@@ -22,9 +22,12 @@
     "ai",
     "git-hook",
     "claude-code",
+    "codex",
+    "openai-codex",
     "vitest",
     "jest",
     "pytest",
+    "slopsquatting",
     "cli"
   ],
   "license": "MIT",

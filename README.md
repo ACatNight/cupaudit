@@ -4,16 +4,16 @@
 
 # cupaudit
 
-**Zero-dependency AI test-tampering & silent-regression guard for JS/TS and Python.**
+**Zero-dependency AI coding guardrail for Claude Code, OpenAI Codex, Git hooks, and CI.**
 
-Catch coding agents silently adding `.skip`, deleting assertions, weakening matchers, or mocking the unit under test — *before* a "green" build hits production.
+Catch coding agents silently adding `.skip`, dropping per-test assertions, padding coverage with empty tests, adding `@ts-ignore` / `as any` / `# noqa`, swallowing errors, leaking secrets, or running destructive shell commands — *before* a "green" build hits production.
 
 [![Node.js >= 18](https://img.shields.io/badge/node-%3E%3D18.0.0-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-38BDF8?style=flat-square)](#)
-[![Languages](https://img.shields.io/badge/supports-JS%2FTS%20%7C%20Python-11131A?style=flat-square)](#supported-ecosystems)
+[![Agents](https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex-D4955E?style=flat-square)](#ai-agent-integration-claude-code--openai-codex)
 [![License: MIT](https://img.shields.io/badge/license-MIT-34D399?style=flat-square)](./LICENSE)
 
-[Quick Start](#quick-start) · [Detection Rules](#detection-rules) · [Claude Code Integration](#claude-code-integration) · [GitHub Actions](#github-actions) · [Whitelist](#intentional-test-changes)
+[Quick Start](#quick-start) · [Detection Rules](#detection-rules) · [Claude Code & Codex Hooks](#ai-agent-integration-claude-code--openai-codex) · [GitHub Actions](#github-actions) · [Whitelist](#intentional-test-changes)
 
 </div>
 
@@ -21,35 +21,37 @@ Catch coding agents silently adding `.skip`, deleting assertions, weakening matc
 
 ## Why cupaudit?
 
-When an AI coding agent refactors a feature and breaks a regression test, it often optimizes for a green test run with the least friction: slapping `.skip` on the failing test, weakening `toHaveBeenCalledTimes(1)` to `toHaveBeenCalled()`, or mocking the very function under test.
-
-Traditional linters only inspect a single file snapshot. **cupaudit** compares your Git diff before and after changes to enforce test integrity across local edits, Claude Code hooks, Git `pre-commit`, and Pull Requests.
+Traditional linters only inspect a single file snapshot. **cupaudit** compares your Git diff before and after changes — flagging only *newly introduced* regressions with zero legacy noise across local edits, **Claude Code**, **OpenAI Codex CLI**, Git `pre-commit`, and Pull Requests.
 
 ```text
-🚨 cupaudit: Silent test or state regression detected!
-Scanned 2 test file(s) in 'working' mode:
+🚨 cupaudit: Silent test or code regression detected!
+Scanned 2 test file(s) & 2 source/manifest file(s) in 'working' mode:
 
-  [BLOCK] src/order.test.ts (NEW_SKIP_ADDED)
-          Added 1 skipped/xfail test(s).
-  [BLOCK] src/order.test.ts (ASSERTION_WEAKENED)
-          Strict assertions dropped (2 -> 0) while weak assertions increased (0 -> 2).
+  [BLOCK] src/order.test.ts (TEST_CASE_ASSERTION_DROPPED)
+          Assertions dropped in test case(s): "blocks double submit" (2 -> 1).
+  [BLOCK] src/order.test.ts (QA_SUPPRESSION_ADDED)
+          Added 1 linter/type suppression(s) (@ts-ignore, as any, eslint-disable, # noqa, # type: ignore).
   [BLOCK] tests/test_tax.py (SELF_MOCK_DETECTED)
           Added 1 mock/patch targeting the module under test itself.
-  [WARN]  src/OrderForm.tsx (MISSING_FINALLY_UNLOCK)
-          Async submit/loading lock detected without a `finally` block.
+  [BLOCK] src/OrderForm.tsx (HARDCODED_SECRET_ADDED)
+          Added 1 potential hardcoded secret/API key(s). Move credentials to environment variables.
+  [WARN]  src/OrderForm.tsx (SILENT_ERROR_SWALLOWED)
+          Added 1 empty catch {} block(s) that silently swallow errors.
+  [WARN]  package.json (NEW_DEPENDENCY_ADDED)
+          Added 1 new dependency(ies): fake-ai-validator-pro. Verify they exist and are not AI-hallucinated (slopsquatting).
 ```
 
 ---
 
 ## Quick Start
 
-Requires **Node.js 18+** and **Git**. Zero third-party dependencies.
+Requires **Node.js 18+** and **Git**. Zero third-party dependencies (~15 kB).
 
 ```bash
-# 1. Scan uncommitted test changes in your repository
-npx cupaudit
+# 1. Scan uncommitted test & source regressions
+npx cupaudit --check-source
 
-# 2. Scaffold Claude Code hooks (blocks --no-verify) + GitHub Actions CI
+# 2. Scaffold Claude Code hooks + OpenAI Codex hooks + GitHub Actions in one command
 npx cupaudit init
 ```
 
@@ -57,106 +59,116 @@ npx cupaudit init
 
 | Command / Flag | Description |
 | --- | --- |
-| `npx cupaudit` | Check uncommitted changes (`HEAD` vs working tree) |
+| `npx cupaudit` | Check uncommitted test changes (`HEAD` vs working tree) |
 | `npx cupaudit --staged` | Check staged changes (ideal for Git `pre-commit` hooks) |
 | `npx cupaudit --base main` | Check branch diff against `main...HEAD` (for PRs & CI) |
-| `npx cupaudit --check-source` | Also warn on JS/TS async submit locks missing a `finally` block |
-| `npx cupaudit --claude-hook` | Exit with code `2` on violations (process-level hard block for Claude Code) |
-| `npx cupaudit --json` | Emit machine-readable JSON for custom pipelines or tooling |
-| `npx cupaudit init [--claude] [--github]` | Generate `.claude/settings.json`, `--no-verify` guard, and GitHub Action |
+| `npx cupaudit --check-source` | Also audit source & manifest diffs (QA suppressions, secrets, empty `catch`, `finally` unlock, new dependencies) |
+| `npx cupaudit --hook` | Exit with code `2` on violations & silent exit `0` on pass (Claude Code + Codex `PostToolUse`/`Stop` compatible) |
+| `npx cupaudit --json` | Emit machine-readable JSON for custom pipelines |
+| `npx cupaudit init [--claude] [--codex] [--github]` | Generate agent hooks & GitHub Action (defaults to all three) |
+
+---
+
+## The 3-Minute Rule (`cupaudit brief`)
+
+Before letting Claude Code or OpenAI Codex touch your code, lock in your 3 boundaries once:
+
+```bash
+# Interactive 3-Minute Rule prompt:
+npx cupaudit brief "Checkout double-submit guard"
+
+# Or one-liner with flags:
+npx cupaudit brief "Checkout double-submit guard" \
+  --state "Only latestRequestId may commit UI state" \
+  --failure "Always unlock submitBtn in a finally block on error" \
+  --protect "order.test.ts,blocks double submit" \
+  --forbid "src/auth.ts,config/"
+```
+
+This does two things:
+1. **Prints a copy-paste prompt** for Claude Code / Codex with your exact invariants.
+2. **Saves `.cupaudit/brief.json`** — so every subsequent `cupaudit` run (local, hook, or CI) automatically blocks if the agent edits a `--forbid` path (`BRIEF_FORBIDDEN_TOUCHED`) or weakens a `--protect` test (`BRIEF_PROTECTED_TEST_VIOLATED`).
+
+Run `npx cupaudit brief --clear` when the task is merged.
 
 ---
 
 ## Detection Rules
 
-| Rule ID | Severity | JS/TS (Vitest / Jest) | Python (pytest / unittest) |
-| --- | --- | --- | --- |
-| `NEW_SKIP_ADDED` | **BLOCK** | `.skip`, `.todo`, `xit`, `xtest`, `xdescribe` | `@pytest.mark.skip`, `@pytest.mark.xfail`, `pytest.skip()`, `@unittest.skip` |
-| `NEW_ONLY_ADDED` | **BLOCK** | `.only`, `fit`, `fdescribe` | — |
-| `TEST_FILE_DELETED` | **BLOCK** | Deleted `*.test.*` / `*.spec.*` | Deleted `test_*.py` / `*_test.py` |
-| `TESTS_REMOVED` | **BLOCK** | Net drop in `it()` / `test()` count | Net drop in `def test_*` count |
-| `ASSERTIONS_REMOVED` | **BLOCK** | Net drop in `expect()` / `assert` count | Net drop in `assert` / `self.assert*` / `pytest.raises` |
-| `ASSERTION_WEAKENED` | **BLOCK** | `toHaveBeenCalledTimes` / `toEqual` / `toBe` downgraded to `toHaveBeenCalled` / `toBeTruthy` / `toBeDefined` | `==` / `!=` / `in` downgraded to `is not None` / `assert True` |
-| `SELF_MOCK_DETECTED` | **BLOCK** | `vi.mock()` / `jest.mock()` mocking the module under test | `@patch()` targeting the module under test |
-| `SNAPSHOT_MODIFIED` | **WARN** | Modified `.snap` files | Modified `.snap` files |
-| `MISSING_FINALLY_UNLOCK` | **WARN** | `--check-source`: async submit/loading lock without `finally` | — |
+### 1. Test Integrity (Always On)
 
-> **Zero False Positives on Comments & Strings:** Built-in lexers strip comments and string literals before rule evaluation so mentioning `.skip` in documentation or test names never triggers an alert.
+| Rule ID | Severity | What It Catches |
+| --- | --- | --- |
+| `NEW_SKIP_ADDED` | **BLOCK** | `.skip`, `.todo`, `xit`, `xtest`, `@pytest.mark.skip`, `@pytest.mark.xfail`, `@unittest.skip` |
+| `NEW_ONLY_ADDED` | **BLOCK** | `.only`, `fit`, `fdescribe` |
+| `TEST_FILE_DELETED` | **BLOCK** | Entire test file removed |
+| `TESTS_REMOVED` | **BLOCK** | Net drop in `it()` / `test()` / `def test_*` count |
+| `TEST_CASE_ASSERTION_DROPPED` | **BLOCK** | Per-test-case assertion drop (catches Test A `-1` / Test B `+1` offsetting edits!) |
+| `EMPTY_TEST_ADDED` | **BLOCK** | Newly added test case with `0` assertions (coverage padding) |
+| `ASSERTION_WEAKENED` | **BLOCK** | Strict matchers (`toHaveBeenCalledTimes`, `toEqual`, `==`) downgraded to weak matchers (`toHaveBeenCalled`, `toBeTruthy`, `is not None`) |
+| `SELF_MOCK_DETECTED` | **BLOCK** | `vi.mock()` / `jest.mock()` / `@patch()` mocking the module under test |
+| `QA_SUPPRESSION_ADDED` | **BLOCK** | Newly added `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `as any`, `eslint-disable`, `biome-ignore`, `# type: ignore`, `# noqa`, `//nolint` |
+| `SNAPSHOT_MODIFIED` | **WARN** | Modified `.snap` files |
+
+### 2. Source & Supply-Chain Guards (`--check-source`)
+
+| Rule ID | Severity | What It Catches |
+| --- | --- | --- |
+| `QA_SUPPRESSION_ADDED` | **BLOCK** | New linter/type suppressions in JS/TS, Python, and Go source diffs |
+| `HARDCODED_SECRET_ADDED` | **BLOCK** | New hardcoded API keys (`sk-`, `ghp_`, `AKIA`, `sk_live_`, private keys) |
+| `SILENT_ERROR_SWALLOWED` | **WARN** | New empty `catch {}` (JS/TS) or `except: pass` (Python) blocks |
+| `MISSING_FINALLY_UNLOCK` | **WARN** | Async submit/loading lock without a `finally` block |
+| `NEW_DEPENDENCY_ADDED` | **WARN** | Newly added packages in `package.json` or `requirements*.txt` (anti-slopsquatting) |
 
 ---
 
-## Claude Code Integration
+## AI Agent Integration (Claude Code + OpenAI Codex)
 
-Autonomous agents can bypass standard Git `pre-commit` hooks by running `git commit --no-verify`. Running `npx cupaudit init --claude` configures two process-level hooks in `.claude/settings.json`:
+Running `npx cupaudit init` installs process-level guardrails (exit code `2`) for **both** Claude Code and OpenAI Codex CLI:
 
-1. **`PreToolUse` (`Bash`)**: Runs `.claude/hooks/cupaudit-no-verify-guard.mjs` and exits with code `2` if the agent attempts `git commit --no-verify` or `-n`.
-2. **`PostToolUse` (`Edit|Write|MultiEdit`)**: Runs `npx cupaudit --claude-hook` immediately after test edits so regressions are caught before the agent moves on.
+- **Shared Shell Safety Hook** (`.claude/hooks/cupaudit-shell-guard.mjs` & `.codex/hooks/cupaudit-shell-guard.mjs`):
+  - Blocks `git commit --no-verify` / `-n`
+  - Blocks destructive Git: `git push --force` / `-f` (allows `--force-with-lease`), `git reset --hard`, `git clean -f`
+  - Blocks catastrophic deletes: `rm -rf /`, `~`, `..`, `$HOME`
+  - Blocks unapproved new package installs (`npm install <pkg>`, `pnpm add <pkg>`, `pip install <pkg>`) to prevent slopsquatting / Agentjacking (allows lockfile `npm install`, `npm ci`, `pip install -r requirements.txt`; override with `CUPAUDIT_ALLOW_INSTALL=1`)
+- **Claude Code** (`.claude/settings.json`): `PreToolUse` (`Bash`) + `PostToolUse` (`Edit|Write|MultiEdit`).
+- **OpenAI Codex CLI** (`.codex/hooks.json`): `PreToolUse` (`Bash`) + `PostToolUse` (`apply_patch|Edit|Write`) + `Stop` final verification.
+  - *First-time setup in Codex*: run `/hooks` in Codex CLI (or **Settings → Hooks** in the Codex desktop app) once to trust `.codex/hooks.json`.
 
 ---
 
 ## GitHub Actions
 
-Running `npx cupaudit init --github` creates `.github/workflows/cupaudit.yml`:
-
-```yaml
-name: cupaudit (AI Test-Diff Guard)
-
-on:
-  pull_request:
-    branches: [main, master]
-
-jobs:
-  cupaudit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - name: Run cupaudit on PR test diff
-        run: npx cupaudit --base origin/${{ github.base_ref }} --check-source
-```
+`npx cupaudit init --github` creates `.github/workflows/cupaudit.yml` to run `npx cupaudit --base origin/${{ github.base_ref }} --check-source` on every Pull Request.
 
 ---
 
 ## Intentional Test Changes
 
-When deleting a deprecated test or intentionally relaxing an assertion, add a single-line whitelist comment directly above (or inline with) the change:
+Whitelist a legitimate refactor with a single-line comment:
 
 ```ts
-// allow-test-change: legacy v1 endpoint removed
-it.skip("handles v1 checkout payload", () => { ... });
+// allow-test-change: legacy checkout endpoint removed in v2
+it.skip("legacy checkout", () => { ... });
 ```
 
 ```python
-# allow-test-change: migrated to async integration suite
-@pytest.mark.skip(reason="covered by test_async_tax.py")
-def test_legacy_sync_tax(): ...
+# allow-test-change: deprecated v1 tax rule
+@pytest.mark.skip(reason="deprecated")
+def test_v1_tax(): ...
 ```
 
 For whole-file exemptions, include `cupaudit-ignore: <reason>` at the top of the file.
 
 ---
 
-## Supported Ecosystems & Architecture
+## License
 
-`cupaudit` uses a decoupled **Git Diff Collector → Language Adapter → Rule Engine** pipeline (`src/adapters/`). Adding a new language (Go, Java/JUnit, Rust) requires implementing only a single `extractSnapshot(rawSource, filePath)` adapter without touching the CLI or hook layers.
-
-## Contributing & License
-
-Contributions, bug reports, and new language adapters are welcome. Run the full unit and end-to-end test suite locally with:
-
-```bash
-npm test
-```
-
-Released under the [MIT License](./LICENSE).
+MIT © CatNight A / Mournic
 
 ## Publishing a release
 
 1. Run `npm test` and confirm all tests pass.
-2. Review `git status`, stage the release changes with `git add .`, and commit them with a descriptive Conventional Commit message.
-3. From a clean working tree, run one version command. Use `npm version patch` for fixes, `npm version minor` for new features or rules, or `npm version major` for breaking changes. This updates the package version, commits it, and creates a Git tag. Each npm release requires a new version number.
-4. Run `git push --follow-tags`. Once CI passes for the release commit, run `npm publish` from that commit. The package's `publishConfig` selects public access and the official npm registry.
+2. Stage and commit the code changes with a Conventional Commit message.
+3. Run `npm version patch` for fixes, `npm version minor` for features or rules, or `npm version major` for breaking changes. This updates `package.json`, creates the Git tag, and requires a new npm version.
+4. Run `git push --follow-tags`, wait for CI, then run `npm publish`. `publishConfig` targets the public npm registry.

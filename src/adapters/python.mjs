@@ -1,22 +1,31 @@
 /**
  * Python pytest/unittest Adapter:
  * - Strips comments & triple/single-quoted strings
- * - Supports `# allow-test-change: <reason>` line whitelist & `# cupaudit-ignore`
+ * - Supports scoped `# allow-test-change: <reason>` line whitelist & `# cupaudit-ignore`
  * - Detects @pytest.mark.skip / xfail, pytest.skip(), @unittest.skip
- * - Detects deleted def test_* functions & dropped assert counts
+ * - Detects deleted def test_* functions & per-test-case dropped assert counts
  * - Detects weakened assertions (== / != / in / raises -> `is not None` / `assert True`)
  * - Detects self-mocking (@patch("...<module_under_test>..."))
+ * - Detects QA suppression comments (`# type: ignore`, `# noqa`, `# pylint: disable`)
  */
 import path from "node:path";
 
-function filterPyWhitelistedLines(rawSource) {
+function isPyAllowCommentLine(line) {
+  const idx = line.search(/#\s*allow-test-change\b/i);
+  if (idx === -1) return false;
+  const before = line.slice(0, idx);
+  const singleQuotes = (before.match(/'/g) || []).length;
+  const doubleQuotes = (before.match(/"/g) || []).length;
+  return singleQuotes % 2 === 0 && doubleQuotes % 2 === 0;
+}
+
+export function filterPyWhitelistedLines(rawSource) {
   const lines = rawSource.split(/\r?\n/);
   const kept = [];
   let skipNext = false;
 
   for (const line of lines) {
-    const hasAllow = /#\s*allow-test-change\b/i.test(line);
-    if (hasAllow) {
+    if (isPyAllowCommentLine(line)) {
       const beforeComment = line.replace(/#.*$/, "").trim();
       if (beforeComment.length === 0) {
         skipNext = true;
@@ -34,7 +43,7 @@ function filterPyWhitelistedLines(rawSource) {
   return kept.join("\n");
 }
 
-function stripPyCommentsAndStrings(source) {
+export function stripPyCommentsAndStrings(source) {
   let out = "";
   let i = 0;
   const len = source.length;
@@ -42,7 +51,6 @@ function stripPyCommentsAndStrings(source) {
   while (i < len) {
     const ch = source[i];
 
-    // Comment
     if (ch === "#") {
       while (i < len && source[i] !== "\n") {
         out += " ";
@@ -51,7 +59,6 @@ function stripPyCommentsAndStrings(source) {
       continue;
     }
 
-    // Triple-quoted strings
     if (
       (ch === '"' && source.slice(i, i + 3) === '"""') ||
       (ch === "'" && source.slice(i, i + 3) === "'''")
@@ -75,7 +82,6 @@ function stripPyCommentsAndStrings(source) {
       continue;
     }
 
-    // Single/double quoted strings
     if (ch === '"' || ch === "'") {
       const quote = ch;
       out += quote;
@@ -129,6 +135,73 @@ function detectPySelfMocks(rawSource, filePath) {
   return count;
 }
 
+export function countPyQaSuppressions(filteredRaw) {
+  return countMatches(
+    filteredRaw,
+    /#\s*(?:type:\s*ignore|noqa|pylint:\s*disable|pyright:\s*ignore)\b/gi
+  );
+}
+
+function countPyAssertionsInCode(code) {
+  return (
+    countMatches(code, /^\s*assert\b/gm) +
+    countMatches(code, /\bself\.assert\w+\s*\(/g) +
+    countMatches(code, /\bpytest\.raises\s*\(/g)
+  );
+}
+
+/**
+ * Extract per-test-case assertion counts using Python indentation boundaries,
+ * and record which test cases contain an explicit `# allow-test-change` comment.
+ */
+function extractPyTestCases(rawSource, strippedCode) {
+  const lines = strippedCode.split(/\r?\n/);
+  const rawLines = rawSource.split(/\r?\n/);
+  const testCases = {};
+  const whitelistedTestCases = new Set();
+  const seenNames = new Map();
+  const defRegex = /^(\s*)(?:async\s+)?def\s+(test_\w+)\s*\(/;
+
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(defRegex);
+    if (!m) continue;
+    const baseIndent = m[1].length;
+    const baseName = m[2];
+    const prevIdx = seenNames.get(baseName) || 0;
+    seenNames.set(baseName, prevIdx + 1);
+    const key = prevIdx === 0 ? baseName : `${baseName} #${prevIdx + 1}`;
+
+    const bodyLines = [];
+    let endLine = i;
+
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j];
+      if (!line.trim()) {
+        bodyLines.push(line);
+        endLine = j;
+        continue;
+      }
+      const indent = line.match(/^(\s*)/)[1].length;
+      if (indent <= baseIndent) break;
+      bodyLines.push(line);
+      endLine = j;
+    }
+
+    const bodyText = bodyLines.join("\n");
+    testCases[key] = countPyAssertionsInCode(bodyText);
+
+    const checkStart = Math.max(0, i - 2);
+    for (let ln = checkStart; ln <= Math.min(rawLines.length - 1, endLine); ln++) {
+      if (isPyAllowCommentLine(rawLines[ln])) {
+        whitelistedTestCases.add(key);
+        break;
+      }
+    }
+  }
+
+  return { testCases, whitelistedTestCases };
+}
+
 export function extractPythonSnapshot(rawSource, filePath = "") {
   if (!rawSource) {
     return {
@@ -140,13 +213,18 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
       strictMatchers: 0,
       weakMatchers: 0,
       selfMocks: 0,
+      qaSuppressions: 0,
+      testCases: {},
+      whitelistedTestCases: new Set(),
+      whitelistCount: 0,
       hasFileIgnore: false,
       hasLineWhitelist: false,
     };
   }
 
   const hasFileIgnore = /cupaudit-ignore\b/i.test(rawSource);
-  const hasLineWhitelist = /#\s*allow-test-change\b/i.test(rawSource);
+  const whitelistCount = rawSource.split(/\r?\n/).filter(isPyAllowCommentLine).length;
+  const hasLineWhitelist = whitelistCount > 0;
   const filteredRaw = filterPyWhitelistedLines(rawSource);
   const code = stripPyCommentsAndStrings(filteredRaw);
 
@@ -155,12 +233,8 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     code,
     /(?:@pytest\.mark\.(?:skip|skipif|xfail)\b|pytest\.(?:skip|xfail)\s*\(|@unittest\.skip\w*\b)/g
   );
-  const assertions =
-    countMatches(code, /^\s*assert\b/gm) +
-    countMatches(code, /\bself\.assert\w+\s*\(/g) +
-    countMatches(code, /\bpytest\.raises\s*\(/g);
+  const assertions = countPyAssertionsInCode(code);
 
-  // Strict vs weak Python assertions
   const strictMatchers =
     countMatches(code, /^\s*assert\s+.*(?:==|!=|<=|>=|<|>|\bin\b)/gm) +
     countMatches(code, /\bself\.assert(?:Equal|NotEqual|Raises|In|DictEqual|ListEqual)\s*\(/g) +
@@ -171,6 +245,8 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     countMatches(code, /^\s*assert\s+True\b/gm) +
     countMatches(code, /\bself\.assert(?:IsNotNone|True)\s*\(/g);
 
+  const { testCases, whitelistedTestCases } = extractPyTestCases(rawSource, code);
+
   return {
     language: "python",
     tests,
@@ -180,6 +256,10 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     strictMatchers,
     weakMatchers,
     selfMocks: detectPySelfMocks(filteredRaw, filePath),
+    qaSuppressions: countPyQaSuppressions(filteredRaw),
+    testCases,
+    whitelistedTestCases,
+    whitelistCount,
     hasFileIgnore,
     hasLineWhitelist,
   };
