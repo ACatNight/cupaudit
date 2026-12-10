@@ -697,6 +697,50 @@ describe("v1.2 diff diagnostics", () => {
     }
   });
 
+  it("reports replaced Vitest exclusions and ignores coverage exclusions", () => {
+    const beforeSource = [
+      "export default defineConfig({",
+      "  test: {",
+      '    exclude: ["dist", "build"],',
+      "    coverage: { exclude: [] },",
+      "  },",
+      "});",
+    ].join("\n");
+    const check = (afterSource) => evaluateSourceGuards({
+      filePath: "vitest.config.ts", beforeSource, afterSource,
+    });
+    const coverageOnly = beforeSource.replace("exclude: []", 'exclude: ["integration/**"]');
+    assert.deepEqual(check(coverageOnly), []);
+    assert.deepEqual(check(beforeSource.replace('"dist", "build"', '"build", "dist"')), []);
+    const [finding, extra] = check(coverageOnly.replace('"dist", "build"', '"build",\n      "integration/**"'));
+    assert.equal(extra, undefined);
+    assert.equal(finding.rule, "TEST_CONFIG_EXCLUSION_ADDED");
+    assert.equal(finding.severity, "warn");
+    assert.equal(finding.line, 4);
+    assert.match(finding.message, /Added 1 new/);
+  });
+
+  it("recognizes spaced pytest ignore flags and treats equivalent flag syntax alike", () => {
+    const cases = [
+      ["pytest.ini", "[pytest]\naddopts = ", '-q --ignore "tests/slow suite"'],
+      ["setup.cfg", "[tool:pytest]\naddopts = ", "-q\n  --ignore\n  tests/slow"],
+      ["pyproject.toml", "[tool.pytest.ini_options]\naddopts = ", '["-q", "--ignore", "tests/slow"]'],
+      ["pyproject.toml", "[tool.pytest.ini_options]\naddopts = ", '"-q --ignore tests/slow"'],
+    ];
+    for (const [filePath, prefix, options] of cases) {
+      const before = prefix + (filePath === "pyproject.toml" ? '"-q"' : "-q");
+      const afterSource = prefix + options;
+      const findings = evaluateSourceGuards({ filePath, beforeSource: before, afterSource });
+      assert.deepEqual(findings.map(({ rule, line }) => [rule, line]), [
+        ["TEST_CONFIG_EXCLUSION_ADDED", filePath === "setup.cfg" ? 3 : 2],
+      ], filePath);
+      const equivalent = afterSource
+        .replace('"--ignore", "tests/slow"', '"--ignore=tests/slow"')
+        .replace(/--ignore(?:\n  | )/, "--ignore=");
+      assert.deepEqual(evaluateSourceGuards({ filePath, beforeSource: afterSource, afterSource: equivalent }), []);
+    }
+  });
+
   it("locates only the changed package manifest entry in the appropriate section", () => {
     const before = '{\n  "test": "metadata",\n  "scripts": {"test": "vitest run"},\n  "config": {"new-pkg": true}\n}';
     const after = before.replace("vitest run", "vitest run || true")
