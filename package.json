@@ -1,6 +1,6 @@
 {
   "name": "cupaudit",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Zero-dependency AI coding guardrail for Claude Code, OpenAI Codex, Git hooks, and CI — catches test tampering, QA suppressions, swallowed errors, secret leaks, and destructive shell commands.",
   "type": "module",
   "bin": {
@@ -15,7 +15,8 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "test": "node --test test/cupaudit.test.mjs"
+    "test": "node --test test/cupaudit.test.mjs test/false-positive.test.mjs",
+    "test:fp": "node --test test/false-positive.test.mjs"
   },
   "keywords": [
     "testing",

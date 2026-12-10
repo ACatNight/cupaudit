@@ -89,11 +89,11 @@ function parseArgs(argv) {
 
 function printHelp() {
   console.log(`
-${BOLD}${CYAN}cupaudit${RESET} v1.1.0 — The 3-Minute Rule (before prompting) + 30-Second Rule (before merging) for Claude Code, OpenAI Codex, Git & CI.
+${BOLD}${CYAN}cupaudit${RESET} v1.2.0 — The 3-Minute Rule (before prompting) + 30-Second Rule (before merging) for Claude Code, OpenAI Codex, Git & CI.
 
 Usage:
   cupaudit brief "<task>" [opts]  3-Minute Rule: define boundaries & generate an AI-ready prompt + active contract
-  cupaudit [check] [options]      30-Second Rule: audit test, source, manifest & active 3-Minute Brief regressions
+  cupaudit [check] [options]      30-Second Rule: audit test, source, manifest & active 3-Minute Brief regressions (v1.2.0)
   cupaudit init [options]         Scaffold Claude Code + OpenAI Codex hooks & GitHub Actions
 
 Brief Options (3-Minute Rule):
@@ -197,7 +197,7 @@ async function main() {
 
   const testFindings = [];
   for (const entry of testFiles) {
-    testFindings.push(...evaluateFileChange(entry));
+    testFindings.push(...evaluateFileChange({ ...entry, allChangedPaths }));
   }
 
   const sourceFindings = [];
@@ -247,7 +247,8 @@ async function main() {
 
     for (const f of allFindings) {
       const badge = f.severity === "error" ? `${RED}[BLOCK]${RESET}` : `${YELLOW}[WARN]${RESET}`;
-      out(`  ${badge} ${BOLD}${f.filePath}${RESET} ${DIM}(${f.rule})${RESET}`);
+      const loc = f.line ? `${f.filePath}:${f.line}` : f.filePath;
+      out(`  ${badge} ${BOLD}${loc}${RESET} ${DIM}(${f.rule})${RESET}`);
       out(`          ${f.message}`);
     }
 

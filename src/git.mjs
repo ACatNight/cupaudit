@@ -6,7 +6,7 @@ const TEST_OR_SNAP_PATTERN =
   /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|\.snap$|(?:^|\/)__tests__\/.*\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.py$)/i;
 
 const SOURCE_OR_MANIFEST_PATTERN =
-  /(?:\.[cm]?[jt]sx?$|\.py$|\.go$|(?:^|\/)package\.json$|(?:^|\/)requirements[^/]*\.txt$)/i;
+  /(?:\.[cm]?[jt]sx?$|\.py$|\.go$|(?:^|\/)package\.json$|(?:^|\/)requirements[^/]*\.txt$|(?:^|\/)(?:vitest|jest)\.config\.[cm]?[jt]s$|(?:^|\/)(?:pytest\.ini|pyproject\.toml|setup\.cfg)$)/i;
 
 const MAX_UNTRACKED_BYTES = 1024 * 1024; // 1 MB safety cap
 

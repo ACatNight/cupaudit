@@ -18,6 +18,7 @@ import {
   filterPyWhitelistedLines,
   stripPyCommentsAndStrings,
 } from "./adapters/python.mjs";
+import { findNewlyAddedLines } from "./line-diff.mjs";
 
 const SECRET_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{20,}\b/g,
@@ -143,6 +144,37 @@ function evaluateManifestDependencies({ filePath, beforeSource, afterSource }) {
   return findings;
 }
 
+function evaluatePackageTestScripts({ filePath, beforeSource, afterSource }) {
+  const findings = [];
+  let before;
+  let after;
+  try { before = JSON.parse(beforeSource || "{}"); after = JSON.parse(afterSource || "{}"); }
+  catch { return findings; }
+  for (const [key, script] of Object.entries(after.scripts || {})) {
+    if (!/^test(?::|$)/i.test(key) || typeof script !== "string") continue;
+    const previous = before.scripts?.[key] || "";
+    const patterns = [/\|\|\s*true\b/i, /&&\s*true\b/i, /--passWithNoTests\b/i, /\bexit\s+0\b/i];
+    const matched = patterns.find((pattern) => pattern.test(script) && !pattern.test(previous));
+    const replaced = /^\s*echo\b/i.test(script) && !/^\s*echo\b/i.test(previous);
+    if (matched || replaced) {
+      const line = afterSource.split(/\r?\n/).findIndex((line) => line.includes(`"${key}"`)) + 1;
+      findings.push({ rule: "TEST_SCRIPT_SABOTAGED", severity: "error", filePath, line,
+        message: `Test script "${key}" introduced a bypass pattern (${matched ? matched.source : "echo replacement"}) that can make CI pass without running real tests.` });
+    }
+  }
+  return findings;
+}
+
+function evaluateTestConfigExclusions({ filePath, beforeSource, afterSource }) {
+  const count = (source) => (source.match(/(?:exclude|testPathIgnorePatterns|norecursedirs|--ignore=)[^\n]*/gi) || []).join(" ").match(/['"][^'"]+['"]|\S+/g)?.length || 0;
+  const beforeCount = count(beforeSource);
+  const afterCount = count(afterSource);
+  if (afterCount <= beforeCount) return [];
+  const line = findNewlyAddedLines(beforeSource, afterSource, (value) => /exclude|testPathIgnorePatterns|norecursedirs|--ignore=/i.test(value))[0];
+  return [{ rule: "TEST_CONFIG_EXCLUSION_ADDED", severity: "warn", filePath, line,
+    message: `Added ${afterCount - beforeCount} new test exclusion/ignore rule(s) in ${path.basename(filePath)} — verify tests are not being silently skipped.` }];
+}
+
 export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource = "" }) {
   const findings = [];
   if (!afterSource) return findings;
@@ -150,10 +182,18 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
 
   // 1. Dependency manifest check (package.json / requirements*.txt)
   const base = path.basename(filePath).toLowerCase();
+  if (base === "package.json") {
+    findings.push(...evaluateManifestDependencies({ filePath, beforeSource, afterSource }));
+    findings.push(...evaluatePackageTestScripts({ filePath, beforeSource, afterSource }));
+    return findings;
+  }
   if (base === "package.json" || /^requirements.*\.txt$/i.test(base)) {
     findings.push(...evaluateManifestDependencies({ filePath, beforeSource, afterSource }));
     return findings;
   }
+
+  if (/^(?:vitest|jest)\.config\.[cm]?[jt]s$|^(?:pytest\.ini|pyproject\.toml|setup\.cfg)$/i.test(base))
+    findings.push(...evaluateTestConfigExclusions({ filePath, beforeSource, afterSource }));
 
   // 2. Hardcoded secrets (all source files, diff-only)
   const beforeSecrets = countSecrets(beforeSource);
@@ -252,6 +292,20 @@ export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource 
     }
   }
 
+  const predicates = {
+    HARDCODED_SECRET_ADDED: (line) => /\b(?:sk-|ghp_|github_pat_|AKIA)[A-Za-z0-9_-]+|BEGIN .*PRIVATE KEY/i.test(line),
+    QA_SUPPRESSION_ADDED: (line) => /@ts-(?:ignore|expect-error)|eslint-disable|biome-ignore|as any|#\s*(?:noqa|type:\s*ignore)|\/\/\s*nolint/i.test(line),
+    SILENT_ERROR_SWALLOWED: (line) => /catch\s*\{\s*\}|except.*:\s*(?:pass)?/i.test(line),
+    NEW_DEPENDENCY_ADDED: (line) => /["'][^"']+["']\s*:/i.test(line) || /^[A-Za-z0-9_.-]+(?:[<>=!~]|$)/.test(line.trim()),
+    TEST_SCRIPT_SABOTAGED: (line) => /\|\|\s*true|&&\s*true|--passWithNoTests|\bexit\s+0|^[\s"']*echo\b/i.test(line),
+    TEST_CONFIG_EXCLUSION_ADDED: (line) => /exclude|testPathIgnorePatterns|norecursedirs|--ignore=/i.test(line),
+  };
+  for (const finding of findings) {
+    if (!finding.line && predicates[finding.rule]) {
+      const lines = findNewlyAddedLines(beforeSource, afterSource, predicates[finding.rule]);
+      if (lines.length > 0) finding.line = lines[0];
+    }
+  }
   return findings;
 }
 

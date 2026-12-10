@@ -1,6 +1,19 @@
 import { extractTestSnapshot } from "./adapters/index.mjs";
+import path from "node:path";
+import { findNewlyAddedLines } from "./line-diff.mjs";
 
-export function evaluateFileChange({ filePath, status, beforeSource, afterSource }) {
+function hasCoOccurringSourceChange(testFilePath, allChangedPaths) {
+  const base = path.basename(testFilePath);
+  const stem = base.replace(/\.(?:test|spec)\.[cm]?[jt]sx?$|\.py$/i, "").replace(/^test_/, "").replace(/_test$/, "").toLowerCase();
+  const parent = path.dirname(testFilePath).toLowerCase();
+  return allChangedPaths.some((changed) => {
+    if (changed === testFilePath || /(?:\.test\.|\.spec\.|_test\.py$|^test_)/i.test(changed)) return false;
+    const changedBase = path.basename(changed).replace(/\.[^.]+$/, "").toLowerCase();
+    return changedBase === stem || ((stem === "index" || stem === "app") && path.dirname(changed).toLowerCase() === parent);
+  });
+}
+
+export function evaluateFileChange({ filePath, status, beforeSource, afterSource, allChangedPaths = [] }) {
   const findings = [];
 
   // Rule 5: Snapshot file modified
@@ -138,6 +151,37 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
     });
   }
 
+  if (hasCoOccurringSourceChange(filePath, allChangedPaths)) {
+    const skipped = after.whitelistedTestCases ?? new Set();
+    const beforeLiterals = before.expectedLiterals ?? [];
+    const afterLiterals = after.expectedLiterals ?? [];
+    const beforeByTest = new Map();
+    const afterByTest = new Map();
+    for (const literal of beforeLiterals) {
+      if (!beforeByTest.has(literal.testName)) beforeByTest.set(literal.testName, []);
+      beforeByTest.get(literal.testName).push(literal);
+    }
+    for (const literal of afterLiterals) {
+      if (!afterByTest.has(literal.testName)) afterByTest.set(literal.testName, []);
+      afterByTest.get(literal.testName).push(literal);
+    }
+    for (const [testName, previousValues] of beforeByTest) {
+      if (skipped.has(testName)) continue;
+      const nextValues = afterByTest.get(testName) ?? [];
+      previousValues.forEach((previous, index) => {
+        const next = nextValues[index];
+        if (!next || next.literal === previous.literal) return;
+        findings.push({
+          rule: "EXPECTED_VALUE_MUTATED",
+          severity: "warn",
+          filePath,
+          line: next.line,
+          message: `Expected literal changed in "${testName}" (${previous.literal} -> ${next.literal}) in the same diff as source code changes — verify this is an intentional spec update and not matching a bug.`,
+        });
+      });
+    }
+  }
+
   // Rule 7: Newly added QA / type-safety suppression comments
   // (whitelisted lines are already stripped by filter*WhitelistedLines, so no file-wide bypass!)
   if (after.qaSuppressions > before.qaSuppressions) {
@@ -149,5 +193,20 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
     });
   }
 
+  const predicates = {
+    NEW_SKIP_ADDED: (line) => /(?:\.skip|\.todo|\b(?:xit|xtest|xdescribe)\b|pytest\.mark\.(?:skip|xfail)|pytest\.(?:skip|xfail))/i.test(line),
+    NEW_ONLY_ADDED: (line) => /(?:\.only|\b(?:fit|fdescribe)\b)/i.test(line),
+    SELF_MOCK_DETECTED: (line) => /(?:vi|jest)\.mock|@?(?:mock\.)?patch(?:\.object)?\s*\(/i.test(line),
+    QA_SUPPRESSION_ADDED: (line) => /@ts-(?:ignore|expect-error)|eslint-disable|biome-ignore|as any|#\s*(?:noqa|type:\s*ignore)/i.test(line),
+  };
+  for (const finding of findings) {
+    if (!finding.line && predicates[finding.rule]) {
+      const lines = findNewlyAddedLines(beforeSource, afterSource, predicates[finding.rule]);
+      if (lines.length > 0) {
+        finding.line = lines[0];
+        if (lines.length > 1) finding.lines = lines.slice(0, 5);
+      }
+    }
+  }
   return findings;
 }

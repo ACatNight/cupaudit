@@ -210,6 +210,7 @@ export function countJsQaSuppressions(filteredRaw, strippedCode) {
  */
 function extractJsTestCases(rawSource, filteredRaw, strippedCode) {
   const testCases = {};
+  const expectedLiterals = [];
   const whitelistedTestCases = new Set();
   const seenNames = new Map();
   const headerRegex =
@@ -224,7 +225,17 @@ function extractJsTestCases(rawSource, filteredRaw, strippedCode) {
 
     const afterComma = match.index + match[0].length;
     const openBrace = strippedCode.indexOf("{", afterComma);
-    if (openBrace === -1) continue;
+    if (openBrace === -1) {
+      const lineEnd = rawSource.indexOf("\n", afterComma);
+      const rawBody = rawSource.slice(afterComma, lineEnd < 0 ? rawSource.length : lineEnd);
+      const literalPattern = /(?:expect\([^\n]*\)\.(toBe|toEqual|toStrictEqual)\s*\(\s*|assert\.(equal|strictEqual)\s*\([^,\n]+,\s*)(["'][^"'\n]*["']|-?\d+(?:\.\d+)?|true|false)/g;
+      let literalMatch;
+      while ((literalMatch = literalPattern.exec(rawBody)) !== null) {
+        expectedLiterals.push({ testName: key, line: rawSource.slice(0, afterComma + literalMatch.index).split(/\r?\n/).length, matcher: literalMatch[1] || literalMatch[2], literal: literalMatch[3] });
+      }
+      testCases[key] = countMatches(stripJsCommentsAndStrings(rawBody), /\b(?:expect|assert)\s*(?:\(|\.)/g);
+      continue;
+    }
     const between = strippedCode.slice(afterComma, openBrace);
     if (between.includes("\n\n")) continue;
 
@@ -246,6 +257,18 @@ function extractJsTestCases(rawSource, filteredRaw, strippedCode) {
     const assertions = countMatches(body, /\b(?:expect|assert)\s*(?:\(|\.)/g);
     testCases[key] = assertions;
 
+    const rawBody = rawSource.slice(openBrace + 1, closeBrace);
+    const literalPattern = /(?:expect\([^\n]*\)\.(toBe|toEqual|toStrictEqual)\s*\(\s*|assert\.(equal|strictEqual)\s*\([^,\n]+,\s*)(["'][^"'\n]*["']|-?\d+(?:\.\d+)?|true|false)/g;
+    let literalMatch;
+    while ((literalMatch = literalPattern.exec(rawBody)) !== null) {
+      expectedLiterals.push({
+        testName: key,
+        line: rawSource.slice(0, openBrace + 1 + literalMatch.index).split(/\r?\n/).length,
+        matcher: literalMatch[1] || literalMatch[2],
+        literal: literalMatch[3],
+      });
+    }
+
     // Check if the corresponding raw slice (same line numbers) contains an allow-test-change comment
     const startLine = filteredRaw.slice(0, match.index).split("\n").length - 1;
     const endLine = filteredRaw.slice(0, closeBrace).split("\n").length - 1;
@@ -259,7 +282,7 @@ function extractJsTestCases(rawSource, filteredRaw, strippedCode) {
     }
   }
 
-  return { testCases, whitelistedTestCases };
+  return { testCases, whitelistedTestCases, expectedLiterals };
 }
 
 export function extractJsSnapshot(rawSource, filePath = "") {
@@ -279,6 +302,7 @@ export function extractJsSnapshot(rawSource, filePath = "") {
       whitelistCount: 0,
       hasFileIgnore: false,
       hasLineWhitelist: false,
+      expectedLiterals: [],
     };
   }
 
@@ -304,7 +328,7 @@ export function extractJsSnapshot(rawSource, filePath = "") {
 
   const strictRegex = new RegExp(`\\.(?:${STRICT_MATCHERS.join("|")})\\s*\\(`, "g");
   const weakRegex = new RegExp(`\\.(?:${WEAK_MATCHERS.join("|")})\\s*\\(`, "g");
-  const { testCases, whitelistedTestCases } = extractJsTestCases(rawSource, filteredRaw, code);
+  const { testCases, whitelistedTestCases, expectedLiterals } = extractJsTestCases(rawSource, filteredRaw, code);
 
   return {
     language: "js",
@@ -321,5 +345,6 @@ export function extractJsSnapshot(rawSource, filePath = "") {
     whitelistCount,
     hasFileIgnore,
     hasLineWhitelist,
+    expectedLiterals,
   };
 }

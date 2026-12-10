@@ -107,6 +107,9 @@ Run `npx cupaudit brief --clear` when the task is merged.
 | `EMPTY_TEST_ADDED` | **BLOCK** | Newly added test case with `0` assertions (coverage padding) |
 | `ASSERTION_WEAKENED` | **BLOCK** | Strict matchers (`toHaveBeenCalledTimes`, `toEqual`, `==`) downgraded to weak matchers (`toHaveBeenCalled`, `toBeTruthy`, `is not None`) |
 | `SELF_MOCK_DETECTED` | **BLOCK** | `vi.mock()` / `jest.mock()` / `@patch()` mocking the module under test |
+| `EXPECTED_VALUE_MUTATED` | **WARN** | Expected literal changes alongside its matching implementation file |
+| `TEST_SCRIPT_SABOTAGED` | **BLOCK** | Test script adds bypass patterns such as `|| true`, `--passWithNoTests`, `exit 0`, or dummy `echo` |
+| `TEST_CONFIG_EXCLUSION_ADDED` | **WARN** | Test config adds an exclusion or ignore rule |
 | `QA_SUPPRESSION_ADDED` | **BLOCK** | Newly added `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `as any`, `eslint-disable`, `biome-ignore`, `# type: ignore`, `# noqa`, `//nolint` |
 | `SNAPSHOT_MODIFIED` | **WARN** | Modified `.snap` files |
 
@@ -119,6 +122,10 @@ Run `npx cupaudit brief --clear` when the task is merged.
 | `SILENT_ERROR_SWALLOWED` | **WARN** | New empty `catch {}` (JS/TS) or `except: pass` (Python) blocks |
 | `MISSING_FINALLY_UNLOCK` | **WARN** | Async submit/loading lock without a `finally` block |
 | `NEW_DEPENDENCY_ADDED` | **WARN** | Newly added packages in `package.json` or `requirements*.txt` (anti-slopsquatting) |
+| `TEST_SCRIPT_SABOTAGED` | **BLOCK** | Test script bypasses the real runner |
+| `TEST_CONFIG_EXCLUSION_ADDED` | **WARN** | Test config excludes additional paths |
+
+Findings include exact `file:line` locations when the changed line can be identified.
 
 ---
 

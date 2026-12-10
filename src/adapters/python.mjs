@@ -159,6 +159,7 @@ function extractPyTestCases(rawSource, strippedCode) {
   const rawLines = rawSource.split(/\r?\n/);
   const testCases = {};
   const whitelistedTestCases = new Set();
+  const expectedLiterals = [];
   const seenNames = new Map();
   const defRegex = /^(\s*)(?:async\s+)?def\s+(test_\w+)\s*\(/;
 
@@ -189,6 +190,16 @@ function extractPyTestCases(rawSource, strippedCode) {
 
     const bodyText = bodyLines.join("\n");
     testCases[key] = countPyAssertionsInCode(bodyText);
+    const literalPattern = /(?:assert\s+[^=\n]+==\s*|self\.assertEqual\s*\([^,\n]+,\s*)(["'][^"'\n]*["']|-?\d+(?:\.\d+)?|True|False)/g;
+    let literalMatch;
+    while ((literalMatch = literalPattern.exec(rawLines.slice(i + 1, endLine + 1).join("\n"))) !== null) {
+      expectedLiterals.push({
+        testName: key,
+        line: i + 2 + rawLines.slice(i + 1, i + 1).join("\n").split(/\r?\n/).length,
+        matcher: "assert",
+        literal: literalMatch[1],
+      });
+    }
 
     const checkStart = Math.max(0, i - 2);
     for (let ln = checkStart; ln <= Math.min(rawLines.length - 1, endLine); ln++) {
@@ -199,7 +210,7 @@ function extractPyTestCases(rawSource, strippedCode) {
     }
   }
 
-  return { testCases, whitelistedTestCases };
+  return { testCases, whitelistedTestCases, expectedLiterals };
 }
 
 export function extractPythonSnapshot(rawSource, filePath = "") {
@@ -219,6 +230,7 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
       whitelistCount: 0,
       hasFileIgnore: false,
       hasLineWhitelist: false,
+      expectedLiterals: [],
     };
   }
 
@@ -245,7 +257,7 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     countMatches(code, /^\s*assert\s+True\b/gm) +
     countMatches(code, /\bself\.assert(?:IsNotNone|True)\s*\(/g);
 
-  const { testCases, whitelistedTestCases } = extractPyTestCases(rawSource, code);
+  const { testCases, whitelistedTestCases, expectedLiterals } = extractPyTestCases(rawSource, code);
 
   return {
     language: "python",
@@ -262,5 +274,6 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     whitelistCount,
     hasFileIgnore,
     hasLineWhitelist,
+    expectedLiterals,
   };
 }
