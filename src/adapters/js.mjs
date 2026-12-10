@@ -213,13 +213,35 @@ export function countJsQaSuppressions(filteredRaw, strippedCode) {
  * Supports `it(...)`, `test(...)`, `it.each(...)(...)`, `test.each(...)(...)`,
  * and disambiguates duplicate test names as `name`, `name #2`, etc.
  */
+const JS_ASSERTION_RE = /\b(?:expectTypeOf|assertType)\s*[<(]|\b(?:expect|assert)\s*(?:\(|\.)/g;
+
+function findJsAssertionHelpers(strippedCode) {
+  const helpers = new Set();
+  const fnRe = /(?:\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)\s*\{/g;
+  for (const m of strippedCode.matchAll(fnRe)) {
+    const name = m[1] || m[2];
+    if (!name || name.length < 3) continue;
+    const start = m.index + m[0].length;
+    const end = findJsDelimiter(strippedCode, start, "}");
+    if (end < 0) continue;
+    if (countMatches(strippedCode.slice(start, end), JS_ASSERTION_RE) > 0) {
+      helpers.add(name);
+    }
+  }
+  return helpers;
+}
+
 function extractJsTestCases(rawSource, filteredRaw, strippedCode) {
   const testCases = Object.create(null);
   const testCaseLines = Object.create(null);
   const expectedLiterals = [];
   const whitelistedTestCases = new Set();
   const seenNames = new Map();
-  const headerRegex = /(?<![\w$.])(?:it|test)\b(?=\s*[.(])/g;
+  const assertionHelpers = findJsAssertionHelpers(strippedCode);
+  const helperCallRe = assertionHelpers.size > 0
+    ? new RegExp(`\\b(?:${[...assertionHelpers].join("|")})\\s*\\(`, "g")
+    : null;
+  const headerRegex = /(?:(?<![\w$.])(?:it|test)|\bQUnit\s*\.\s*test)\b(?=\s*[.(])/g;
   const rawLines = rawSource.split(/\r?\n/);
 
   for (const match of strippedCode.matchAll(headerRegex)) {
@@ -270,7 +292,11 @@ function extractJsTestCases(rawSource, filteredRaw, strippedCode) {
     const endLine = lineAt(strippedCode, bodyEnd);
     testCaseLines[key] = startLine;
     const body = strippedCode.slice(bodyStart, bodyEnd);
-    testCases[key] = countMatches(body, /\b(?:expectTypeOf|assertType)\s*[<(]|\b(?:expect|assert)\s*(?:\(|\.)/g);
+    let caseAssertions = countMatches(body, JS_ASSERTION_RE);
+    if (caseAssertions === 0 && helperCallRe) {
+      caseAssertions = countMatches(body, helperCallRe);
+    }
+    testCases[key] = caseAssertions;
     expectedLiterals.push(...extractJsExpectedLiterals(body, filteredRaw, bodyStart, key));
 
     if (rawLines.slice(Math.max(0, startLine - 2), endLine).some(isJsAllowCommentLine)) {
@@ -334,11 +360,11 @@ export function extractJsSnapshot(rawSource, filePath = "") {
 
   const tests = countMatches(
     code,
-    /\b(?:it|test)(?:\s*\.\s*each\s*(?:\([^)]*\)|`[^`]*`))?\s*\(/g
+    /(?:(?<![\w$.])(?:it|test)|\bQUnit\s*\.\s*test)(?:\s*\.\s*each\s*(?:\([^)]*\)|`[^`]*`))?\s*\(/g
   );
   const skips = countMatches(
     code,
-    /\b(?:(?:it|test|describe)\s*\.\s*(?:skip|todo)|xit|xtest|xdescribe)\s*\(/g
+    /\b(?:(?:it|test|describe|QUnit)\s*\.\s*(?:skip|todo)|xit|xtest|xdescribe)\s*\(/g
   );
   const onlys = countMatches(
     code,

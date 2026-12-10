@@ -34,5 +34,4 @@ jobs:
       - name: Publish package with provenance
         env:
           PACKAGE_FILE: ${{ steps.pack.outputs.file }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish "$PACKAGE_FILE" --provenance

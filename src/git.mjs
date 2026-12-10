@@ -5,6 +5,8 @@ import { hasRustTests } from "./adapters/rust.mjs";
 
 const TEST_OR_SNAP_PATTERN =
   /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:test|spec)\.[cm]?[jt]sx?$|\.snap$|(?:^|\/)__tests__\/.*\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.py$|_test\.go$|(?:^|\/)tests\/.*\.rs$|_test\.rs$|(?:Test|Tests|Spec)\.(?:java|kt)$|(?:^|\/)src\/test\/.*\.(?:java|kt)$)/i;
+const LEGACY_JS_TEST_DIR_PATTERN = /(?:^|\/)(?:test|tests)\/.*\.[cm]?[jt]sx?$/i;
+const LEGACY_JS_NON_TEST_SUBDIR = /(?:^|\/)(?:fixtures?|helpers?|mocks?|stubs?|support|utils?|data|setup|config|__fixtures__|__mocks__|shared|common)\//i;
 
 const SOURCE_OR_MANIFEST_PATTERN =
   /(?:\.[cm]?[jt]sx?$|\.py$|\.(?:go|rs|java|kt)$|(?:^|\/)(?:go\.mod|Cargo\.toml)$|(?:^|\/)package\.json$|(?:^|\/)requirements[^/]*\.txt$|(?:^|\/)(?:vitest|jest)\.config\.[cm]?[jt]s$|(?:^|\/)(?:pytest\.ini|pyproject\.toml|setup\.cfg)$)/i;
@@ -26,7 +28,8 @@ function runGit(args, cwd, { missing = false } = {}) {
 }
 
 export function isTestOrSnapFile(filePath) {
-  return TEST_OR_SNAP_PATTERN.test(filePath);
+  if (TEST_OR_SNAP_PATTERN.test(filePath)) return true;
+  return LEGACY_JS_TEST_DIR_PATTERN.test(filePath) && !LEGACY_JS_NON_TEST_SUBDIR.test(filePath);
 }
 
 export function isSourceFile(filePath) {

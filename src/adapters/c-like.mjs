@@ -44,6 +44,31 @@ function closingBrace(code, start) {
   return -1;
 }
 
+function findCLikeAssertionHelpers(code, language, assertions) {
+  const helpers = new Set();
+  let fnRe;
+  if (language === "go") {
+    fnRe = /\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\([^)]*\)[^{]*\{/g;
+  } else if (language === "rust") {
+    fnRe = /\bfn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\([^)]*\)[^{;]*\{/g;
+  } else if (language === "kotlin") {
+    fnRe = /\bfun\s+(?:<[^>]*>\s*)?([A-Za-z_]\w*)\s*\([^)]*\)[^{=]*\{/g;
+  } else {
+    fnRe = /(?:(?:public|private|protected|static|final|synchronized)\s+)+(?:<[^>]+>\s+)?[\w<>\[\],.?\s]+?\s+([A-Za-z_]\w*)\s*\([^)]*\)[^{;]*\{/g;
+  }
+  for (const m of code.matchAll(fnRe)) {
+    const name = m[1];
+    if (!name || name.length < 3 || /^(?:if|for|while|switch|catch|return|new)$/.test(name)) continue;
+    const start = m.index + m[0].length;
+    const end = closingBrace(code, start);
+    if (end < 0) continue;
+    if (!code.slice(start, end).matchAll(assertions).next().done) {
+      helpers.add(name);
+    }
+  }
+  return helpers;
+}
+
 export function snapshot(source, language, { tests, assertions, headerAssertions, skips, suppressions }) {
   const { code, comments } = mask(source, language);
   const testCases = Object.create(null);
@@ -51,6 +76,10 @@ export function snapshot(source, language, { tests, assertions, headerAssertions
   const whitelistedTestCases = new Set();
   const line = (offset) => code.slice(0, offset).split("\n").length;
   const allowed = comments.filter(([, text]) => /^\/\/\s*allow-test-change:\s*\S/i.test(text));
+  const assertionHelpers = findCLikeAssertionHelpers(code, language, assertions);
+  const helperCallRe = assertionHelpers.size > 0
+    ? new RegExp(`\\b(?:${[...assertionHelpers].join("|")})\\s*\\(`, "g")
+    : null;
   const seen = new Map();
   for (const match of code.matchAll(tests)) {
     const start = match.index + match[0].length;
@@ -64,7 +93,12 @@ export function snapshot(source, language, { tests, assertions, headerAssertions
     const lastLine = line(end);
     testCaseLines[key] = firstLine;
     const headerCount = headerAssertions ? [...match[0].matchAll(headerAssertions)].length : 0;
-    testCases[key] = headerCount + [...code.slice(start, end).matchAll(assertions)].length;
+    const body = code.slice(start, end);
+    let caseCount = headerCount + [...body.matchAll(assertions)].length;
+    if (caseCount === 0 && helperCallRe) {
+      caseCount = [...body.matchAll(helperCallRe)].length;
+    }
+    testCases[key] = caseCount;
     if (allowed.some(([offset]) => line(offset) >= firstLine - 1 && line(offset) <= lastLine)) {
       whitelistedTestCases.add(key);
     }

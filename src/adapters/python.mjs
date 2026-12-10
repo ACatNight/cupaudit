@@ -169,6 +169,27 @@ function extractPyTestCases(rawSource, filteredRaw, strippedCode) {
   const whitelistedTestCases = new Set();
   const expectedLiterals = [];
   const seenNames = new Map();
+  const assertionHelpers = new Set();
+  const anyDefRegex = /^(\s*)(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/;
+  for (let i = 0; i < lines.length; i++) {
+    const hm = lines[i].match(anyDefRegex);
+    if (!hm || hm[2].startsWith("test_") || hm[2].length < 3) continue;
+    const hIndent = hm[1].length;
+    const hBody = [];
+    let hEnd = i;
+    for (let j = i + 1; j < lines.length; j++) {
+      const ln = lines[j];
+      if (!ln.trim()) { hBody.push(ln); hEnd = j; continue; }
+      if (ln.match(/^(\s*)/)[1].length <= hIndent) break;
+      hBody.push(ln); hEnd = j;
+    }
+    if (countPyAssertionsInCode(hBody.join("\n"), filteredLines.slice(i + 1, hEnd + 1).join("\n")) > 0) {
+      assertionHelpers.add(hm[2]);
+    }
+  }
+  const helperCallRe = assertionHelpers.size > 0
+    ? new RegExp(`\\b(?:${[...assertionHelpers].join("|")})\\s*\\(`, "g")
+    : null;
   const defRegex = /^(\s*)(?:async\s+)?def\s+(test_\w+)\s*\(/;
 
   for (let i = 0; i < lines.length; i++) {
@@ -198,7 +219,11 @@ function extractPyTestCases(rawSource, filteredRaw, strippedCode) {
 
     const bodyText = bodyLines.join("\n");
     const rawBody = filteredLines.slice(i + 1, endLine + 1).join("\n");
-    testCases[key] = countPyAssertionsInCode(bodyText, rawBody);
+    let pyAssertions = countPyAssertionsInCode(bodyText, rawBody);
+    if (pyAssertions === 0 && helperCallRe) {
+      pyAssertions = countMatches(bodyText, helperCallRe);
+    }
+    testCases[key] = pyAssertions;
     testCaseLines[key] = i + 1;
     for (const assertion of bodyText.matchAll(/^[ \t]*assert[ \t]+|\bself\.assertEqual\s*\(/gm)) {
       const argsStart = assertion.index + assertion[0].length;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { evaluateFileChange } from "../src/analyzer.mjs";
 import { evaluateSourceGuards } from "../src/source-guard.mjs";
+import { isTestOrSnapFile } from "../src/git.mjs";
 
 describe("OSS real-world benchmark hardening", () => {
   it("recognizes Vitest expectTypeOf and assertType (including nested generics)", () => {
@@ -115,5 +116,118 @@ def test_silent():
     const goDep = goModFindings.find((f) => f.rule === "NEW_DEPENDENCY_ADDED");
     assert.equal(goDep?.line, 5);
     assert.match(goDep?.message ?? "", /github\.com\/hallucinated\/pkg/);
+  });
+
+  it("recognizes legacy test/ and tests/ JS directories while ignoring fixtures and helpers", () => {
+    assert.equal(isTestOrSnapFile("test/unit/ajax.js"), true);
+    assert.equal(isTestOrSnapFile("test/app.js"), true);
+    assert.equal(isTestOrSnapFile("tests/router.mjs"), true);
+    assert.equal(isTestOrSnapFile("test/fixtures/sample.js"), false);
+    assert.equal(isTestOrSnapFile("test/helpers/mock.js"), false);
+    assert.equal(isTestOrSnapFile("test/support/env.js"), false);
+  });
+
+  it("supports QUnit.test / QUnit.skip and JUnit 4 @Test(expected = ...)", () => {
+    const qunitFindings = evaluateFileChange({
+      filePath: "test/unit/ajax.js",
+      status: "M",
+      beforeSource: `QUnit.test("loads", function(assert) {
+  assert.strictEqual(1, 1);
+});
+`,
+      afterSource: `QUnit.skip("loads", function(assert) {
+  assert.strictEqual(1, 1);
+});
+`,
+    });
+    assert.ok(qunitFindings.some((f) => f.rule === "NEW_SKIP_ADDED"));
+
+    const junit4Findings = evaluateFileChange({
+      filePath: "src/test/java/LegacyTest.java",
+      status: "M",
+      beforeSource: `class LegacyTest {
+  @Test
+  public void ok() { assertEquals(1, 1); }
+}
+`,
+      afterSource: `class LegacyTest {
+  @Test
+  public void ok() { assertEquals(1, 1); }
+  @Test(expected = IllegalArgumentException.class)
+  public void throwsOnBadInput() { parse(null); }
+}
+`,
+    });
+    assert.equal(junit4Findings.length, 0);
+  });
+
+  it("propagates same-file assertion helpers across JS/TS, Go, Java, and Python while still catching truly empty tests", () => {
+    const tsFindings = evaluateFileChange({
+      filePath: "src/compile.test.ts",
+      status: "M",
+      beforeSource: `function differential(x) { expect(x).toBe(1); }
+function noop() { return 1; }
+test("a", () => { expect(1).toBe(1); });
+`,
+      afterSource: `function differential(x) { expect(x).toBe(1); }
+function noop() { return 1; }
+test("a", () => { expect(1).toBe(1); });
+test("uses helper", () => { differential(1); });
+test("still empty", () => { noop(); });
+`,
+    });
+    assert.equal(tsFindings.length, 1);
+    assert.equal(tsFindings[0].rule, "EMPTY_TEST_ADDED");
+    assert.match(tsFindings[0].message, /still empty/);
+
+    const goFindings = evaluateFileChange({
+      filePath: "args_test.go",
+      status: "M",
+      beforeSource: `package p
+func expectSuccess(t *testing.T, err error) { if err != nil { t.Errorf("err") } }
+func TestOld(t *testing.T) { expectSuccess(t, nil) }
+`,
+      afterSource: `package p
+func expectSuccess(t *testing.T, err error) { if err != nil { t.Errorf("err") } }
+func TestOld(t *testing.T) { expectSuccess(t, nil) }
+func TestNew(t *testing.T) { expectSuccess(t, nil) }
+`,
+    });
+    assert.equal(goFindings.length, 0);
+
+    const javaFindings = evaluateFileChange({
+      filePath: "src/test/java/ReaderTest.java",
+      status: "M",
+      beforeSource: `class ReaderTest {
+  private void checkRead(String s) { assertThat(s).isNotEmpty(); }
+  @Test public void oldTest() { checkRead("a"); }
+}
+`,
+      afterSource: `class ReaderTest {
+  private void checkRead(String s) { assertThat(s).isNotEmpty(); }
+  @Test public void oldTest() { checkRead("a"); }
+  @Test public void newTest() { checkRead("b"); }
+}
+`,
+    });
+    assert.equal(javaFindings.length, 0);
+
+    const pyFindings = evaluateFileChange({
+      filePath: "tests/test_cli.py",
+      status: "M",
+      beforeSource: `def verify_out(val):
+    assert val == "ok"
+def test_old():
+    verify_out("ok")
+`,
+      afterSource: `def verify_out(val):
+    assert val == "ok"
+def test_old():
+    verify_out("ok")
+def test_new():
+    verify_out("ok")
+`,
+    });
+    assert.equal(pyFindings.length, 0);
   });
 });
