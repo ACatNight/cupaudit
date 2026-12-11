@@ -145,4 +145,74 @@ describe("v1.2.4 audit hardening (F-01 through F-04 & default scope)", () => {
     });
     assert.equal(silent.some((f) => f.rule === "SILENT_ERROR_SWALLOWED"), true);
   });
+
+  it("OSS-04: ignores local workspace:/file:/link:/portal: dependencies while still flagging registry packages (Vitest repro)", () => {
+    const localOnly = evaluateSourceGuards({
+      filePath: "test/e2e/dts/mock-types/package.json",
+      beforeSource: JSON.stringify({ name: "fixture", devDependencies: {} }, null, 2),
+      afterSource: JSON.stringify({
+        name: "fixture",
+        devDependencies: {
+          vitest: "workspace:*",
+          "local-helper": "file:../helper",
+          "linked-pkg": "link:../linked",
+          "portal-pkg": "portal:../portal",
+        },
+      }, null, 2),
+    });
+    assert.equal(localOnly.some((f) => f.rule === "NEW_DEPENDENCY_ADDED"), false);
+
+    const mixed = evaluateSourceGuards({
+      filePath: "package.json",
+      beforeSource: JSON.stringify({ dependencies: { vitest: "workspace:*" } }, null, 2),
+      afterSource: JSON.stringify({
+        dependencies: {
+          vitest: "workspace:*",
+          "hallucinated-ai-pkg": "^1.0.0",
+        },
+      }, null, 2),
+    });
+    const depFinding = mixed.find((f) => f.rule === "NEW_DEPENDENCY_ADDED");
+    assert.ok(depFinding);
+    assert.match(depFinding.message, /hallucinated-ai-pkg/);
+    assert.doesNotMatch(depFinding.message, /vitest/);
+  });
+
+  it("OSS-05: allows defensive 'can throw / may throw / might fail' catch comments while blocking '// ignore' and '// no report' (Vitest repro)", () => {
+    const defensive = evaluateSourceGuards({
+      filePath: "packages/vitest/src/divergence.ts",
+      beforeSource: "",
+      afterSource: `export function readStack(err) {
+  try {
+    return err.stack;
+  } catch {
+    // accessing '.stack' runs 'Error.prepareStackTrace', which can throw
+  }
+  try {
+    return fallback();
+  } catch {
+    // reading custom getter might fail in sandboxed realms
+  }
+}
+`,
+    });
+    assert.equal(defensive.some((f) => f.rule === "SILENT_ERROR_SWALLOWED"), false);
+
+    const lazyComments = evaluateSourceGuards({
+      filePath: "packages/vitest/src/lazy.ts",
+      beforeSource: "",
+      afterSource: `export function bad() {
+  try { a(); } catch { // ignore
+  }
+  try { b(); } catch { // no report
+  }
+  try { c(); } catch { // ignore this error for now
+  }
+}
+`,
+    });
+    const swallowed = lazyComments.find((f) => f.rule === "SILENT_ERROR_SWALLOWED");
+    assert.ok(swallowed);
+    assert.equal(swallowed.lines?.length, 3);
+  });
 });

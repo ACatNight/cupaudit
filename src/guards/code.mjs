@@ -137,7 +137,7 @@ function hasIntentionalCatchComment(rawSource, index, length) {
   const commentText = inner.replace(/\/\/|\/\*|\*\//g, " ").trim();
   const words = commentText.match(/[A-Za-z0-9_]+/g) || [];
   return words.length >= 4 &&
-    /\b(?:fall\s*through|fallback|expected|intentional|optional|already|default|not\s+found|unsupported|unavailable|retry|continue|widening|benign)\b/i.test(commentText);
+    /\b(?:fall\s*through|fallback|expected|intentional|optional|already|default|not\s+found|unsupported|unavailable|retry|continue|widening|benign|(?:can|may|might)\s+(?:throw|fail))\b/i.test(commentText);
 }
 
 function findSwallowedErrors(code, pattern, rawSource = "") {

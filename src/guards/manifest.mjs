@@ -3,6 +3,7 @@ import { stripJsCommentsAndStrings } from "../adapters/js.mjs";
 import { findJsDelimiter, lineAt } from "../line-diff.mjs";
 
 const DEPENDENCY_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"];
+const LOCAL_PROTOCOL_RE = /^(?:workspace|file|link|portal):/i;
 
 function jsonObjectKeys(source, code, start) {
   const keys = new Map();
@@ -43,7 +44,10 @@ function extractPackageJsonDeps(source) {
     for (const section of DEPENDENCY_SECTIONS) {
       const entries = pkg?.[section];
       if (entries && typeof entries === "object" && !Array.isArray(entries)) {
-        for (const name of Object.keys(entries)) deps.add(name);
+        for (const [name, spec] of Object.entries(entries)) {
+          if (typeof spec === "string" && LOCAL_PROTOCOL_RE.test(spec.trim())) continue;
+          deps.add(name);
+        }
       }
     }
     return deps;
