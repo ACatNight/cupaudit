@@ -1,0 +1,73 @@
+name: Bug / False Positive Report
+description: Report a false positive, missed bypass, or crash in cupaudit
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping keep `cupaudit`'s false-positive rate near zero! Please fill in the details below so we can reproduce your case quickly.
+
+  - type: input
+    id: version
+    attributes:
+      label: cupaudit version
+      description: Output of `npx cupaudit --version` (or version in package.json)
+      placeholder: "e.g. 1.2.5"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment (OS, Node.js, Git)
+      description: Where did you run cupaudit?
+      placeholder: "e.g. Windows 11 / Ubuntu 24.04, Node 22.16.0, Git 2.47.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: language
+    attributes:
+      label: Code / Language Type
+      description: Which language or file type triggered the issue?
+      options:
+        - JavaScript / TypeScript
+        - Python
+        - Go
+        - Rust
+        - Java / Kotlin
+        - Manifest / Config (package.json, Cargo.toml, go.mod, etc.)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal Reproducible Code or CLI Output
+      description: Paste the minimal code snippet (e.g., TypeScript regex literal, catch block) or `cupaudit` command output that triggered it.
+      placeholder: |
+        Command: npx cupaudit --check-source --warn-only
+        Snippet / Output:
+        ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect cupaudit to do?
+      placeholder: "e.g. Should not report SILENT_ERROR_SWALLOWED / should pass with 0 warnings."
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: What actually happened?
+      placeholder: "e.g. Reported false positive QA_SUPPRESSION_ADDED at line 12 / parser crashed."
+    validations:
+      required: true

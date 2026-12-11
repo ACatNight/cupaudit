@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Tier 1 / Tier 2 Language Support Matrix
+    url: https://github.com/ACatNight/cupaudit#language-support-matrix
+    about: Check which rules are currently supported for JS/TS, Python, Go, Rust, and Java/Kotlin before filing.
