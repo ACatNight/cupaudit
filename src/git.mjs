@@ -77,6 +77,25 @@ export function repositoryRoot(cwd = process.cwd(), { required = false } = {}) {
   }
 }
 
+export function listDiscoveredTestFiles({ cwd = process.cwd(), mode = "working", ref = "" } = {}) {
+  let raw = "";
+  if (ref) {
+    raw = runGit(["-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", "-z", ref], cwd, { missing: true });
+  } else if (mode === "staged") {
+    raw = runGit(["-c", "core.quotePath=false", "ls-files", "--cached", "-z"], cwd, { missing: true });
+  } else {
+    raw = runGit(["-c", "core.quotePath=false", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd, { missing: true });
+  }
+  if (!raw) return [];
+  const files = new Set();
+  for (const clean of raw.split("\0")) {
+    if (!clean || isDefaultIgnoredPath(clean) || !isTestOrSnapFile(clean)) continue;
+    if (!ref && mode === "working" && !fs.existsSync(path.resolve(cwd, clean))) continue;
+    files.add(clean);
+  }
+  return [...files].sort();
+}
+
 export function collectChangedFiles({
   cwd = process.cwd(),
   mode = "working",
@@ -101,6 +120,7 @@ export function collectChangedFiles({
   const notScanned = [];
   const allChangedPaths = [];
   const seenPaths = new Set();
+  const renamedFromTestSet = new Set();
 
   const classify = (entry, isTest, isSource) => {
     const inlineTest = hasInlineTests(entry.filePath, entry.beforeSource, entry.afterSource);
@@ -122,7 +142,10 @@ export function collectChangedFiles({
       if (isDefaultIgnoredPath(filePath) && (status !== "R" || isDefaultIgnoredPath(oldPath))) continue;
       seenPaths.add(filePath);
       allChangedPaths.push(filePath);
-      if (status === "R") allChangedPaths.push(oldPath);
+      if (status === "R") {
+        allChangedPaths.push(oldPath);
+        if (isTestOrSnapFile(oldPath) && isTestOrSnapFile(filePath)) renamedFromTestSet.add(oldPath);
+      }
 
       const wasTest = status === "R" && isTestOrSnapFile(oldPath);
       const isTest = isTestOrSnapFile(filePath);
@@ -200,5 +223,27 @@ export function collectChangedFiles({
     }
   }
 
-  return { cwd, testFiles, sourceFiles, allChangedPaths, notScanned };
+  const beforeDiscovered = beforeRef ? listDiscoveredTestFiles({ cwd, ref: beforeRef }) : [];
+  const afterDiscovered = mode === "base"
+    ? (head ? listDiscoveredTestFiles({ cwd, ref: head }) : [])
+    : listDiscoveredTestFiles({ cwd, mode });
+  const beforeSet = new Set(beforeDiscovered);
+  const afterSet = new Set(afterDiscovered);
+  const dropped = beforeDiscovered.filter((p) => !afterSet.has(p));
+  const added = afterDiscovered.filter((p) => !beforeSet.has(p));
+  const deletedTestSet = new Set(testFiles.filter((f) => f.status === "D").map((f) => f.filePath));
+  for (const droppedPath of dropped) {
+    if (deletedTestSet.has(droppedPath) || renamedFromTestSet.has(droppedPath)) continue;
+    const beforeSource = beforeRef ? runGit(["show", `${beforeRef}:${droppedPath}`], cwd, { missing: true }) : "";
+    testFiles.push({ filePath: droppedPath, status: "D", beforeSource, afterSource: "" });
+  }
+
+  return {
+    cwd,
+    testFiles,
+    sourceFiles,
+    allChangedPaths,
+    notScanned,
+    discoveredTests: { before: beforeDiscovered, after: afterDiscovered, dropped, added },
+  };
 }

@@ -313,4 +313,40 @@ python_files = test_smoke.py
     });
     assert.ok(pytestNarrowed.some((f) => f.rule === "TEST_CONFIG_EXCLUSION_ADDED"));
   });
+
+  it("KolmoPDF: compares discovered tests before and after renaming a test file to a non-test extension", () => {
+    const dir = initTempRepo();
+    try {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "src/math.test.js"), 'test("adds", () => { expect(1 + 1).toBe(2); });\n');
+      fs.writeFileSync(path.join(dir, "src/other.test.js"), 'test("subs", () => { expect(2 - 1).toBe(1); });\n');
+      execFileSync("git", ["add", "."], { cwd: dir });
+      execFileSync("git", ["commit", "-qm", "init"], { cwd: dir });
+
+      execFileSync("git", ["mv", "src/math.test.js", "src/math.txt"], { cwd: dir });
+
+      const { discoveredTests, testFiles } = collectChangedFiles({ cwd: dir, mode: "staged" });
+      assert.deepEqual(discoveredTests.before, ["src/math.test.js", "src/other.test.js"]);
+      assert.deepEqual(discoveredTests.after, ["src/other.test.js"]);
+      assert.deepEqual(discoveredTests.dropped, ["src/math.test.js"]);
+      assert.ok(testFiles.some((f) => f.filePath === "src/math.test.js" && f.status === "D"));
+
+      let cliOut = "";
+      let exitCode = 0;
+      try {
+        cliOut = execFileSync(process.execPath, [path.resolve("bin/cupaudit.mjs"), "--staged", "--json"], {
+          cwd: dir,
+          encoding: "utf8",
+        });
+      } catch (err) {
+        exitCode = err.status;
+        cliOut = err.stdout || "";
+      }
+      assert.equal(exitCode, 1);
+      const parsed = JSON.parse(cliOut);
+      assert.ok(parsed.findings.some((f) => f.rule === "TEST_FILE_DELETED" && f.filePath === "src/math.test.js"));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
