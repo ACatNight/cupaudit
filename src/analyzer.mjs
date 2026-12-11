@@ -1,7 +1,7 @@
 import { extractTestSnapshot } from "./adapters/index.mjs";
 import { isTestOrSnapFile } from "./git.mjs";
 import path from "node:path";
-import { findNewlyAddedLines } from "./line-diff.mjs";
+import { diffSites, findNewlyAddedLines } from "./line-diff.mjs";
 
 function hasCoOccurringSourceChange(testFilePath, allChangedPaths) {
   const base = path.basename(testFilePath);
@@ -45,13 +45,20 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
 
   if (after.hasFileIgnore) return findings;
 
-  // Rule 1: New .skip / xfail / .only
-  if (after.skips > before.skips) {
+  // Rule 1: New .skip / xfail / .only (identity-aware diff so moving skip to another test is caught)
+  const addedSkipSites = before.skipSites && after.skipSites
+    ? diffSites(before.skipSites, after.skipSites)
+    : [];
+  const addedSkipCount = before.skipSites && after.skipSites
+    ? addedSkipSites.length
+    : Math.max(0, after.skips - before.skips);
+  if (addedSkipCount > 0) {
     findings.push({
       rule: "NEW_SKIP_ADDED",
       severity: "error",
       filePath,
-      message: `Added ${after.skips - before.skips} skipped/xfail test(s).`,
+      ...(addedSkipSites[0]?.line ? { line: addedSkipSites[0].line } : {}),
+      message: `Added ${addedSkipCount} skipped/xfail test(s).`,
     });
   }
   if (after.onlys > before.onlys) {
@@ -194,7 +201,13 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
 
   // Rule 7: Newly added QA / type-safety suppression comments
   // (whitelisted lines are already stripped by filter*WhitelistedLines, so no file-wide bypass!)
-  if (after.qaSuppressions > before.qaSuppressions) {
+  const addedQaSites = before.qaSuppressionSites && after.qaSuppressionSites
+    ? diffSites(before.qaSuppressionSites, after.qaSuppressionSites)
+    : [];
+  const addedQaCount = before.qaSuppressionSites && after.qaSuppressionSites
+    ? addedQaSites.length
+    : Math.max(0, after.qaSuppressions - before.qaSuppressions);
+  if (addedQaCount > 0) {
     const suppressionExamples = {
       js: "@ts-ignore, as any, eslint-disable, biome-ignore",
       python: "# type: ignore, # noqa, # pylint: disable",
@@ -208,7 +221,8 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
       rule: "QA_SUPPRESSION_ADDED",
       severity: "error",
       filePath,
-      message: `Added ${after.qaSuppressions - before.qaSuppressions} linter/type suppression(s) (${examples}).`,
+      ...(addedQaSites[0]?.line ? { line: addedQaSites[0].line } : {}),
+      message: `Added ${addedQaCount} linter/type suppression(s) (${examples}).`,
     });
   }
 

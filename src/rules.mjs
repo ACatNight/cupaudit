@@ -147,6 +147,12 @@ export const RULE_REGISTRY = {
     securitySeverity: "8.5",
     tags: ["security", "governance", "anti-bypass"],
   },
+  FILE_NOT_SCANNED: {
+    trigger: "A changed or untracked file exceeded the safety size limit and was not scanned.",
+    guidance: "Inspect large files manually or stage/exclude generated artifacts via .gitignore.",
+    securitySeverity: "4.0",
+    tags: ["transparency", "coverage"],
+  },
   EXEMPTION_ADDED: {
     trigger: "A new inline exemption comment was added in this diff.",
     guidance: "Verify the business justification and record reviewer approval in PR.",

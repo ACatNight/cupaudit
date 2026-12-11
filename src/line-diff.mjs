@@ -31,3 +31,47 @@ export function findJsDelimiter(code, start, stops) {
   }
   return -1;
 }
+
+export function diffSites(beforeSites = [], afterSites = []) {
+  const counts = new Map();
+  for (const site of beforeSites) {
+    counts.set(site.signature, (counts.get(site.signature) ?? 0) + 1);
+  }
+  const added = [];
+  for (const site of afterSites) {
+    const count = counts.get(site.signature) ?? 0;
+    if (count === 0) added.push(site);
+    else counts.set(site.signature, count - 1);
+  }
+  return added;
+}
+
+export function extractMatchSites(rawSource, code, regex, { pairNextLine = false } = {}) {
+  if (!rawSource || !code) return [];
+  const rawLines = rawSource.split(/\r?\n/);
+  const codeLines = code.split(/\r?\n/);
+  const sites = [];
+  const flags = regex.flags.includes("g") ? regex.flags : regex.flags + "g";
+  const re = new RegExp(regex.source, flags);
+  for (const match of code.matchAll(re)) {
+    const line = lineAt(code, match.index);
+    const curRaw = (rawLines[line - 1] ?? "").trim();
+    const curCode = (codeLines[line - 1] ?? "").trim();
+    let signature = curRaw.replace(/\s+/g, " ");
+    if (pairNextLine) {
+      let nextTarget = "";
+      for (let i = line; i < rawLines.length; i++) {
+        const candidate = rawLines[i].trim();
+        if (candidate) {
+          nextTarget = candidate.replace(/\s+/g, " ");
+          break;
+        }
+      }
+      if (!curCode || /^(?:@|#\[|\/\/|\/\*|#)/.test(curRaw)) {
+        signature = `${signature} -> ${nextTarget}`;
+      }
+    }
+    sites.push({ signature, line });
+  }
+  return sites;
+}

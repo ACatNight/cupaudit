@@ -1,15 +1,15 @@
 import {
-  countJsQaSuppressions,
+  findJsQaSuppressionSites,
   filterJsWhitelistedLines,
   stripJsCommentsAndStrings,
 } from "../adapters/js.mjs";
 import {
-  countPyQaSuppressions,
+  findPyQaSuppressionSites,
   filterPyWhitelistedLines,
   stripPyCommentsAndStrings,
 } from "../adapters/python.mjs";
 import { mask } from "../adapters/c-like.mjs";
-import { findJsDelimiter, findNewlyAddedLines, lineAt } from "../line-diff.mjs";
+import { diffSites, findJsDelimiter, findNewlyAddedLines, lineAt } from "../line-diff.mjs";
 
 const SECRET_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{20,}\b/g,
@@ -29,13 +29,15 @@ function countMatches(text, regex) {
   return m ? m.length : 0;
 }
 
-function countSecrets(rawSource) {
-  if (!rawSource) return 0;
-  let total = 0;
+function findSecrets(rawSource) {
+  if (!rawSource) return [];
+  const sites = [];
   for (const re of SECRET_PATTERNS) {
-    total += countMatches(rawSource, re);
+    for (const match of rawSource.matchAll(re)) {
+      sites.push({ signature: match[0], line: lineAt(rawSource, match.index) });
+    }
   }
-  return total;
+  return sites;
 }
 
 function findSubmitLocks(code) {
@@ -149,14 +151,14 @@ function newMatchLines(before, after) {
 export function evaluateCodeGuards({ filePath, beforeSource = "", afterSource = "" }) {
   const findings = [];
 
-  const beforeSecrets = countSecrets(beforeSource);
-  const afterSecrets = countSecrets(afterSource);
-  if (afterSecrets > beforeSecrets) {
+  const addedSecrets = diffSites(findSecrets(beforeSource), findSecrets(afterSource));
+  if (addedSecrets.length > 0) {
     findings.push({
       rule: "HARDCODED_SECRET_ADDED",
       severity: "error",
       filePath,
-      message: `Added ${afterSecrets - beforeSecrets} potential hardcoded secret/API key(s). Move credentials to environment variables.`,
+      line: addedSecrets[0].line,
+      message: `Added ${addedSecrets.length} potential hardcoded secret/API key(s). Move credentials to environment variables.`,
     });
   }
 
@@ -172,14 +174,17 @@ export function evaluateCodeGuards({ filePath, beforeSource = "", afterSource = 
     const beforeCode = stripJsCommentsAndStrings(beforeFiltered);
     const afterCode = stripJsCommentsAndStrings(afterFiltered);
 
-    const beforeSup = countJsQaSuppressions(beforeFiltered, beforeCode);
-    const afterSup = countJsQaSuppressions(afterFiltered, afterCode);
-    if (afterSup > beforeSup) {
+    const addedSup = diffSites(
+      findJsQaSuppressionSites(beforeFiltered, beforeCode),
+      findJsQaSuppressionSites(afterFiltered, afterCode)
+    );
+    if (addedSup.length > 0) {
       findings.push({
         rule: "QA_SUPPRESSION_ADDED",
         severity: "error",
         filePath,
-        message: `Added ${afterSup - beforeSup} linter/type suppression(s) (@ts-ignore, as any, eslint-disable, biome-ignore).`,
+        line: addedSup[0].line,
+        message: `Added ${addedSup.length} linter/type suppression(s) (@ts-ignore, as any, eslint-disable, biome-ignore).`,
       });
     }
 
@@ -205,14 +210,17 @@ export function evaluateCodeGuards({ filePath, beforeSource = "", afterSource = 
     const beforeCode = stripPyCommentsAndStrings(beforeFiltered);
     const afterCode = stripPyCommentsAndStrings(afterFiltered);
 
-    const beforeSup = countPyQaSuppressions(beforeFiltered);
-    const afterSup = countPyQaSuppressions(afterFiltered);
-    if (afterSup > beforeSup) {
+    const addedSup = diffSites(
+      findPyQaSuppressionSites(beforeFiltered),
+      findPyQaSuppressionSites(afterFiltered)
+    );
+    if (addedSup.length > 0) {
       findings.push({
         rule: "QA_SUPPRESSION_ADDED",
         severity: "error",
         filePath,
-        message: `Added ${afterSup - beforeSup} Python linter/type suppression(s) (# type: ignore, # noqa, # pylint: disable).`,
+        line: addedSup[0].line,
+        message: `Added ${addedSup.length} Python linter/type suppression(s) (# type: ignore, # noqa, # pylint: disable).`,
       });
     }
 

@@ -10,6 +10,8 @@ import { formatDoctorReport, formatFindingsReport, formatPassSummary } from "../
 import { formatGithubSummary } from "../src/reporters/github-summary.mjs";
 import { formatHtmlReport } from "../src/reporters/html.mjs";
 
+const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+
 const BIN = fileURLToPath(new URL("../bin/cupaudit.mjs", import.meta.url));
 
 function makeRepo() {
@@ -84,7 +86,7 @@ describe("UI, Theme, GitHub Summary & HTML Reporter", () => {
       sourceCount: 0,
       elapsedMs: 25,
     });
-    assert.match(md, /## cupaudit v1\.2\.4 — BLOCKED/);
+    assert.ok(md.includes(`## cupaudit v${PACKAGE_VERSION} — BLOCKED`));
     assert.match(md, /\| `BLOCK` \| `src\/a\.test\.ts:4` \| `NEW_SKIP_ADDED` \| Skipped \\\| test \|/);
 
     const html = formatHtmlReport({
@@ -122,7 +124,7 @@ describe("UI, Theme, GitHub Summary & HTML Reporter", () => {
       assert.ok(fs.existsSync(htmlFile), "HTML report should be created");
       assert.match(fs.readFileSync(htmlFile, "utf8"), /NEW_SKIP_ADDED/);
       assert.ok(fs.existsSync(summaryFile), "GITHUB_STEP_SUMMARY should be populated");
-      assert.match(fs.readFileSync(summaryFile, "utf8"), /cupaudit v1\.2\.4 — BLOCKED/);
+      assert.ok(fs.readFileSync(summaryFile, "utf8").includes(`cupaudit v${PACKAGE_VERSION} — BLOCKED`));
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

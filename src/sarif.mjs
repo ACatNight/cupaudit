@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { axiomForRule } from "./axioms.mjs";
 import { RULE_REGISTRY } from "./rules.mjs";
+import { PKG_VERSION } from "./version.mjs";
 
 function normalizeUri(filePath) {
   return String(filePath || "").replace(/\\/g, "/").replace(/^\.\//, "");
@@ -22,7 +23,7 @@ function fingerprintFor(finding, uri, sourceMap) {
   return crypto.createHash("sha256").update(basis).digest("hex").slice(0, 32);
 }
 
-export function formatSarif({ findings = [], version = "1.2.4", sourceMap = null } = {}) {
+export function formatSarif({ findings = [], version = PKG_VERSION, sourceMap = null } = {}) {
   const seenRules = new Map();
 
   for (const finding of findings) {

@@ -1,0 +1,108 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { evaluateFileChange } from "../src/analyzer.mjs";
+import { evaluateSourceGuards } from "../src/source-guard.mjs";
+import { collectChangedFiles } from "../src/git.mjs";
+
+function initTempRepo() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cupaudit-hardening-"));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "test@example.invalid"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+  return dir;
+}
+
+describe("v1.2.4 audit hardening (F-01 through F-04 & default scope)", () => {
+  it("F-01: catches moving .skip to a different test with unchanged skip count", () => {
+    const before = 'test("critical", () => { expect(1).toBe(1); });\ntest.skip("other", () => { expect(2).toBe(2); });\n';
+    const after = 'test.skip("critical", () => { expect(1).toBe(1); });\ntest("other", () => { expect(2).toBe(2); });\n';
+    const findings = evaluateFileChange({ filePath: "a.test.js", status: "M", beforeSource: before, afterSource: after });
+    assert.ok(findings.some((f) => f.rule === "NEW_SKIP_ADDED"));
+  });
+
+  it("F-01: catches replacing a hardcoded secret with a different secret at same count", () => {
+    const s1 = "ghp_" + "A".repeat(30);
+    const s2 = "ghp_" + "B".repeat(30);
+    const findings = evaluateSourceGuards({
+      filePath: "app.js",
+      beforeSource: `const a = "${s1}";\n`,
+      afterSource: `const b = "${s2}";\n`,
+    });
+    assert.ok(findings.some((f) => f.rule === "HARDCODED_SECRET_ADDED"));
+  });
+
+  it("F-01: catches moving @ts-ignore to a different statement with unchanged count", () => {
+    const findings = evaluateSourceGuards({
+      filePath: "app.ts",
+      beforeSource: "// @ts-" + "ignore\nlet x = 1;\nlet y = 2;\n",
+      afterSource: "let x = 1;\n// @ts-" + "ignore\nlet y = 2;\n",
+    });
+    assert.ok(findings.some((f) => f.rule === "QA_SUPPRESSION_ADDED"));
+  });
+
+  it("F-02: ignores cupaudit-ignore inside ordinary string literals", () => {
+    const secret = "ghp_" + "C".repeat(30);
+    const srcFindings = evaluateSourceGuards({
+      filePath: "app.js",
+      beforeSource: "",
+      afterSource: `const label = "cupaudit-ignore";\nconst token = "${secret}";\n`,
+    });
+    assert.ok(srcFindings.some((f) => f.rule === "HARDCODED_SECRET_ADDED"));
+
+    const testFindings = evaluateFileChange({
+      filePath: "a.test.js",
+      status: "M",
+      beforeSource: 'test("critical", () => { expect(1).toBe(1); });\n',
+      afterSource: 'test.skip("critical", () => { expect(1).toBe(1); });\nconst label = "cupaudit-ignore";\n',
+    });
+    assert.ok(testFindings.some((f) => f.rule === "NEW_SKIP_ADDED"));
+  });
+
+  it("F-03: tracked git mv of test file out of test scope preserves TEST_FILE_DELETED", () => {
+    const dir = initTempRepo();
+    try {
+      fs.writeFileSync(path.join(dir, "a.test.js"), 'test("one", () => { expect(1).toBe(1); });\n');
+      execFileSync("git", ["add", "."], { cwd: dir });
+      execFileSync("git", ["commit", "-qm", "init"], { cwd: dir });
+      execFileSync("git", ["mv", "a.test.js", "renamed.js"], { cwd: dir });
+
+      const { testFiles, sourceFiles } = collectChangedFiles({ cwd: dir, mode: "staged", includeSource: true });
+      assert.equal(testFiles.length, 1);
+      assert.equal(testFiles[0].status, "D");
+      assert.equal(testFiles[0].filePath, "a.test.js");
+      assert.equal(sourceFiles.length, 1);
+      assert.equal(sourceFiles[0].filePath, "renamed.js");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("F-04 & default scope: reports >1 MiB untracked files in notScanned and skips vendor/cache dirs", () => {
+    const dir = initTempRepo();
+    try {
+      fs.writeFileSync(path.join(dir, "README.md"), "init\n");
+      execFileSync("git", ["add", "."], { cwd: dir });
+      execFileSync("git", ["commit", "-qm", "init"], { cwd: dir });
+
+      fs.mkdirSync(path.join(dir, "node_modules/pkg"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "node_modules/pkg/index.js"), "try { a(); } catch (e) {}\n");
+      fs.mkdirSync(path.join(dir, ".venv/lib"), { recursive: true });
+      fs.writeFileSync(path.join(dir, ".venv/lib/site.py"), "try:\n    a()\nexcept:\n    pass\n");
+      fs.writeFileSync(path.join(dir, "huge.js"), "// filler\n".repeat(120000));
+      fs.writeFileSync(path.join(dir, "app.js"), "export const ok = 1;\n");
+
+      const { testFiles, sourceFiles, notScanned } = collectChangedFiles({ cwd: dir, mode: "working", includeSource: true });
+      assert.equal(testFiles.length, 0);
+      assert.deepEqual(sourceFiles.map((f) => f.filePath), ["app.js"]);
+      assert.equal(notScanned.length, 1);
+      assert.equal(notScanned[0].filePath, "huge.js");
+      assert.equal(notScanned[0].reason, "exceeds_size_limit");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

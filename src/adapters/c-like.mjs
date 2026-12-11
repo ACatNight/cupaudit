@@ -1,3 +1,4 @@
+import { extractMatchSites } from "../line-diff.mjs";
 // Preserve offsets and newlines while masking comments and quoted literals.
 export function mask(source, language) {
   const tokens = /\/\/[^\r\n]*|\/\*|"""[\s\S]*?(?:"""|$)|\x60[^\x60]*\x60|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\\r\n])'|\br(#*)"/g;
@@ -106,6 +107,7 @@ export function snapshot(source, language, { tests, assertions, headerAssertions
   const count = [...code.matchAll(assertions)].length + (headerAssertions ? [...code.matchAll(headerAssertions)].length : 0);
   return {
     language, testCases, testCaseLines, whitelistedTestCases, tests: Object.keys(testCases).length,
+    skipSites: extractMatchSites(source, code, skips, { pairNextLine: true }),
     skips: [...code.matchAll(skips)].length, onlys: 0, assertions: count,
     strictMatchers: count, weakMatchers: 0, selfMocks: 0,
     qaSuppressions: suppressions(code, comments), whitelistCount: allowed.length,

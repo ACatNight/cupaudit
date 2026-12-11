@@ -7,7 +7,7 @@
  * - Detects QA/type suppression comments (`@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `as any`, etc.)
  */
 import path from "node:path";
-import { findJsDelimiter, lineAt } from "../line-diff.mjs";
+import { extractMatchSites, findJsDelimiter, lineAt } from "../line-diff.mjs";
 
 import { stripJsCommentsAndStrings } from "./js-lexer.mjs";
 
@@ -100,13 +100,18 @@ function detectSelfMocks(rawSource, filePath) {
 /**
  * Count QA / type-safety suppression patterns in JS/TS code.
  */
+const JS_QA_COMMENT_RE = /(?:\/\/|\/\*)\s*(?:@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable(?:-next-line|-line)?|biome-ignore)\b/gi;
+const JS_SKIP_RE = /\b(?:(?:it|test|describe|QUnit)\s*\.\s*(?:skip|todo)|xit|xtest|xdescribe)\s*\(/g;
+
+export function findJsQaSuppressionSites(filteredRaw, strippedCode) {
+  return [
+    ...extractMatchSites(filteredRaw, filteredRaw, JS_QA_COMMENT_RE, { pairNextLine: true }),
+    ...extractMatchSites(filteredRaw, strippedCode, /\bas\s+any\b/g),
+  ];
+}
+
 export function countJsQaSuppressions(filteredRaw, strippedCode) {
-  const commentSuppressions = countMatches(
-    filteredRaw,
-    /(?:\/\/|\/\*)\s*(?:@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable(?:-next-line|-line)?|biome-ignore)\b/gi
-  );
-  const castSuppressions = countMatches(strippedCode, /\bas\s+any\b/g);
-  return commentSuppressions + castSuppressions;
+  return findJsQaSuppressionSites(filteredRaw, strippedCode).length;
 }
 
 /**
@@ -239,6 +244,8 @@ export function extractJsSnapshot(rawSource, filePath = "") {
       language: "js",
       tests: 0,
       skips: 0,
+      skipSites: [],
+      qaSuppressionSites: [],
       onlys: 0,
       assertions: 0,
       strictMatchers: 0,
@@ -254,7 +261,12 @@ export function extractJsSnapshot(rawSource, filePath = "") {
     };
   }
 
-  const hasFileIgnore = /cupaudit-ignore\b/i.test(rawSource);
+  let hasFileIgnore = false;
+  if (/cupaudit-ignore\b/i.test(rawSource)) {
+    stripJsCommentsAndStrings(rawSource, (_offset, comment) => {
+      if (/^\s*cupaudit-ignore(?:-file)?\b/i.test(comment)) hasFileIgnore = true;
+    });
+  }
   const whitelistCount = rawSource.split(/\r?\n/).filter(isJsAllowCommentLine).length;
   const hasLineWhitelist = whitelistCount > 0;
   const filteredRaw = filterJsWhitelistedLines(rawSource);
@@ -264,10 +276,8 @@ export function extractJsSnapshot(rawSource, filePath = "") {
     code,
     /(?:(?<![\w$.])(?:it|test)|\bQUnit\s*\.\s*test)(?:\s*\.\s*each\s*(?:\([^)]*\)|`[^`]*`))?\s*\(/g
   );
-  const skips = countMatches(
-    code,
-    /\b(?:(?:it|test|describe|QUnit)\s*\.\s*(?:skip|todo)|xit|xtest|xdescribe)\s*\(/g
-  );
+  const skipSites = extractMatchSites(filteredRaw, code, JS_SKIP_RE);
+  const skips = skipSites.length;
   const onlys = countMatches(
     code,
     /\b(?:(?:it|test|describe)\s*\.\s*only|fit|fdescribe)\s*\(/g
@@ -287,6 +297,8 @@ export function extractJsSnapshot(rawSource, filePath = "") {
     strictMatchers: countMatches(code, strictRegex),
     weakMatchers: countMatches(code, weakRegex),
     selfMocks: detectSelfMocks(filteredRaw, filePath),
+    skipSites,
+    qaSuppressionSites: findJsQaSuppressionSites(filteredRaw, code),
     qaSuppressions: countJsQaSuppressions(filteredRaw, code),
     testCases,
     testCaseLines,

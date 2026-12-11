@@ -6,11 +6,12 @@ import path from "node:path";
 import { evaluateManifestDependencies, evaluatePackageTestScripts } from "./guards/manifest.mjs";
 import { evaluateTestConfigExclusions } from "./guards/config-exclusions.mjs";
 import { evaluateCodeGuards } from "./guards/code.mjs";
+import { hasFileIgnoreComment } from "./ignores.mjs";
 
 export function evaluateSourceGuards({ filePath, beforeSource = "", afterSource = "" }) {
   const findings = [];
   if (!afterSource) return findings;
-  if (/cupaudit-ignore\b/i.test(afterSource)) return findings;
+  if (hasFileIgnoreComment(afterSource, filePath)) return findings;
 
   const base = path.basename(filePath).toLowerCase();
   if (base === "package.json") {

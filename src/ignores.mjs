@@ -1,6 +1,7 @@
 import { detectLanguage } from "./adapters/index.mjs";
 import { stripJsCommentsAndStrings } from "./adapters/js.mjs";
 import { stripPyCommentsAndStrings } from "./adapters/python.mjs";
+import { mask } from "./adapters/c-like.mjs";
 import { lineAt } from "./line-diff.mjs";
 import { RULES } from "./rules.mjs";
 
@@ -67,4 +68,35 @@ export function applyIgnores(findings, ignores) {
     entry.hits++;
     return false;
   });
+}
+
+const FILE_IGNORE_RE = /^\s*cupaudit-ignore(?:-file)?\b/i;
+
+export function hasFileIgnoreComment(rawSource, filePath = "") {
+  if (!rawSource || !/cupaudit-ignore\b/i.test(rawSource)) return false;
+  const language = detectLanguage(filePath);
+  let found = false;
+  if (language === "js") {
+    stripJsCommentsAndStrings(rawSource, (_offset, comment) => {
+      if (FILE_IGNORE_RE.test(comment)) found = true;
+    });
+    if (!found) {
+      for (const [, text] of mask(rawSource, "js").comments) {
+        if (/^(?:\/\/|\/\*)\s*cupaudit-ignore(?:-file)?\b/i.test(text)) return true;
+      }
+    }
+    return found;
+  }
+  if (language === "python") {
+    stripPyCommentsAndStrings(rawSource, (_offset, comment) => {
+      if (FILE_IGNORE_RE.test(comment)) found = true;
+    });
+    return found;
+  }
+  if (["go", "rust", "java", "kotlin"].includes(language)) {
+    return mask(rawSource, language).comments.some(([, text]) =>
+      /^(?:\/\/|\/\*)\s*cupaudit-ignore(?:-file)?\b/i.test(text)
+    );
+  }
+  return /^\s*#\s*cupaudit-ignore(?:-file)?\b/im.test(rawSource);
 }

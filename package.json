@@ -1,7 +1,7 @@
 {
   "name": "cupaudit",
-  "version": "1.2.4",
-  "description": "Zero-dependency AI coding guardrail for Claude Code, OpenAI Codex, Git hooks, and CI \u2014 catches test tampering, QA suppressions, swallowed errors, secret leaks, and destructive shell commands.",
+  "version": "1.2.5",
+  "description": "Zero-dependency AI coding guardrail for Claude Code, OpenAI Codex, Git hooks, and CI — catches test tampering, QA suppressions, swallowed errors, secret leaks, and destructive shell commands.",
   "type": "module",
   "bin": {
     "cupaudit": "bin/cupaudit.mjs"
@@ -15,7 +15,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "test": "node --test test/cupaudit.test.mjs test/false-positive.test.mjs test/ux-hardening.test.mjs test/multilang-agents.test.mjs test/brief-locks.test.mjs test/oss-hardening.test.mjs test/enterprise-governance.test.mjs test/ui-reporters.test.mjs",
+    "test": "node --test test/cupaudit.test.mjs test/false-positive.test.mjs test/ux-hardening.test.mjs test/multilang-agents.test.mjs test/brief-locks.test.mjs test/oss-hardening.test.mjs test/enterprise-governance.test.mjs test/ui-reporters.test.mjs test/audit-hardening.test.mjs",
     "test:fp": "node --test test/false-positive.test.mjs",
     "setup": "node bin/cupaudit.mjs init --codex --claude",
     "audit": "node bin/cupaudit.mjs --check-source",

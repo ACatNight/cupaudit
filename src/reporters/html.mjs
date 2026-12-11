@@ -1,6 +1,7 @@
 import { axiomForRule } from "../axioms.mjs";
 import { redactSecrets } from "../guards/code.mjs";
 import { RULE_REGISTRY } from "../rules.mjs";
+import { PKG_VERSION } from "../version.mjs";
 
 function escHtml(value) {
   return String(value ?? "")
@@ -39,7 +40,7 @@ export function formatHtmlReport({
   activeBrief = null,
   sourceMap = null,
   elapsedMs = null,
-  version = "1.2.4",
+  version = PKG_VERSION,
 } = {}) {
   const blockCount = warnOnly ? 0 : errors.length;
   const warnCount = warnOnly ? errors.length + warnings.length : warnings.length;

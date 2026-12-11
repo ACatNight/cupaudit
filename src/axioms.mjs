@@ -90,7 +90,9 @@ export const AXIOMS = [
       "Never flood developers with legacy backlog noise: compare before vs. after in Git and emit OASIS SARIF 2.1.0 with stable partialFingerprints and security-severity.",
     rationale:
       "Alert fatigue and CI platform truncation limits render noisy whole-repo scanners ineffective; diff-only precision with standard SARIF metadata keeps every finding actionable.",
-    rules: [],
+    rules: [
+      "FILE_NOT_SCANNED",
+    ],
   },
 ];
 

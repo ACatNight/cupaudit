@@ -59,7 +59,7 @@ async function main() {
     return;
   }
 
-  const { testFiles, sourceFiles, allChangedPaths } = collectChangedFiles({
+  const { testFiles, sourceFiles, allChangedPaths, notScanned = [] } = collectChangedFiles({
     cwd,
     mode: opts.mode,
     base: opts.base,
@@ -79,7 +79,13 @@ async function main() {
 
   const dedupedEntries = [...new Map([...sourceFiles, ...testFiles].map((entry) => [entry.filePath, entry])).values()];
   const ignores = dedupedEntries.flatMap(collectIgnores);
-  const configured = applyRuleConfig([...testFindings, ...sourceFindings, ...governance.exemptionFindings], config);
+  const notScannedFindings = notScanned.map((item) => ({
+    rule: "FILE_NOT_SCANNED",
+    severity: "warn",
+    filePath: item.filePath,
+    message: `File was not scanned: exceeds ${(item.maxBytes / (1024 * 1024)).toFixed(0)} MiB untracked file limit (${item.sizeBytes} bytes).`,
+  }));
+  const configured = applyRuleConfig([...testFindings, ...sourceFindings, ...notScannedFindings, ...governance.exemptionFindings], config);
   const allFindings = applyIgnores(configured, ignores).concat(briefFindings, governance.policyFindings);
   const errors = allFindings.filter((f) => f.severity === "error");
   const warnings = allFindings.filter((f) => f.severity === "warn");
@@ -141,6 +147,7 @@ async function main() {
       errors,
       warnings,
       ignores,
+      notScanned,
       blocking,
       elapsedMs,
     });

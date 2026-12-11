@@ -1,15 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { theme } from "../theme.mjs";
+import { PKG_VERSION } from "../version.mjs";
 
-const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
-const packageUrl = new URL(
-  path.basename(moduleDirectory) === "bin" ? "../package.json" : "../../package.json",
-  import.meta.url
-);
-
-export const PKG_VERSION = JSON.parse(fs.readFileSync(packageUrl, "utf8")).version;
+export { PKG_VERSION };
 
 export function parseArgs(argv) {
   const opts = {

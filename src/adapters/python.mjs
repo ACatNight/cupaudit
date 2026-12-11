@@ -9,7 +9,7 @@
  * - Detects QA suppression comments (`# type: ignore`, `# noqa`, `# pylint: disable`)
  */
 import path from "node:path";
-import { findJsDelimiter, lineAt } from "../line-diff.mjs";
+import { extractMatchSites, findJsDelimiter, lineAt } from "../line-diff.mjs";
 
 function isPyAllowCommentLine(line) {
   const idx = line.search(/#\s*allow-test-change\b/i);
@@ -140,11 +140,15 @@ function detectPySelfMocks(rawSource, filePath) {
   return count;
 }
 
+const PY_QA_RE = /#\s*(?:type:\s*ignore|noqa|pylint:\s*disable|pyright:\s*ignore)\b/gi;
+const PY_SKIP_RE = /(?:@pytest\.mark\.(?:skip|skipif|xfail)\b|pytest\.(?:skip|xfail)\s*\(|@unittest\.skip\w*\b)/g;
+
+export function findPyQaSuppressionSites(filteredRaw) {
+  return extractMatchSites(filteredRaw, filteredRaw, PY_QA_RE);
+}
+
 export function countPyQaSuppressions(filteredRaw) {
-  return countMatches(
-    filteredRaw,
-    /#\s*(?:type:\s*ignore|noqa|pylint:\s*disable|pyright:\s*ignore)\b/gi
-  );
+  return findPyQaSuppressionSites(filteredRaw).length;
 }
 
 function countPyAssertionsInCode(code, rawText = "") {
@@ -263,6 +267,8 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
       language: "python",
       tests: 0,
       skips: 0,
+      skipSites: [],
+      qaSuppressionSites: [],
       onlys: 0,
       assertions: 0,
       strictMatchers: 0,
@@ -278,17 +284,20 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     };
   }
 
-  const hasFileIgnore = /cupaudit-ignore\b/i.test(rawSource);
+  let hasFileIgnore = false;
+  if (/cupaudit-ignore\b/i.test(rawSource)) {
+    stripPyCommentsAndStrings(rawSource, (_offset, comment) => {
+      if (/^\s*cupaudit-ignore(?:-file)?\b/i.test(comment)) hasFileIgnore = true;
+    });
+  }
   const whitelistCount = rawSource.split(/\r?\n/).filter(isPyAllowCommentLine).length;
   const hasLineWhitelist = whitelistCount > 0;
   const filteredRaw = filterPyWhitelistedLines(rawSource);
   const code = stripPyCommentsAndStrings(filteredRaw);
 
   const tests = countMatches(code, /^\s*(?:async\s+)?def\s+test_\w+\s*\(/gm);
-  const skips = countMatches(
-    code,
-    /(?:@pytest\.mark\.(?:skip|skipif|xfail)\b|pytest\.(?:skip|xfail)\s*\(|@unittest\.skip\w*\b)/g
-  );
+  const skipSites = extractMatchSites(filteredRaw, code, PY_SKIP_RE, { pairNextLine: true });
+  const skips = skipSites.length;
   const assertions = countPyAssertionsInCode(code, filteredRaw);
 
   const strictMatchers =
@@ -312,6 +321,8 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     strictMatchers,
     weakMatchers,
     selfMocks: detectPySelfMocks(filteredRaw, filePath),
+    skipSites,
+    qaSuppressionSites: findPyQaSuppressionSites(filteredRaw),
     qaSuppressions: countPyQaSuppressions(filteredRaw),
     testCases,
     testCaseLines,

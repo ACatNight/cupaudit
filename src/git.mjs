@@ -12,6 +12,29 @@ const SOURCE_OR_MANIFEST_PATTERN =
 
 const MAX_UNTRACKED_BYTES = 1024 * 1024; // 1 MB safety cap
 
+const DEFAULT_IGNORED_DIRS = new Set([
+  "node_modules",
+  "__pycache__",
+  ".venv",
+  "venv",
+  ".cupaudit",
+  ".codex",
+  ".claude",
+  ".rollup.cache",
+  ".parcel-cache",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+  ".next",
+  ".nuxt",
+  ".svelte-kit",
+  ".turbo",
+]);
+
+export function isDefaultIgnoredPath(filePath) {
+  return String(filePath || "").replace(/\\/g, "/").split("/").some((seg) => DEFAULT_IGNORED_DIRS.has(seg));
+}
+
 export function runGit(args, cwd, { missing = false, encoding = "utf8", timeout } = {}) {
   try {
     const opts = { cwd, stdio: ["ignore", "pipe", "pipe"] };
@@ -75,6 +98,7 @@ export function collectChangedFiles({
   const raw = runGit(["diff", ...cached, "--name-status", "-z", ...revisions, "--"], cwd);
   const testFiles = [];
   const sourceFiles = [];
+  const notScanned = [];
   const allChangedPaths = [];
   const seenPaths = new Set();
 
@@ -95,13 +119,15 @@ export function collectChangedFiles({
       if (!filePath) continue;
       if (status === "U") throw new Error("Unmerged Git path: " + filePath);
 
+      if (isDefaultIgnoredPath(filePath) && (status !== "R" || isDefaultIgnoredPath(oldPath))) continue;
       seenPaths.add(filePath);
       allChangedPaths.push(filePath);
       if (status === "R") allChangedPaths.push(oldPath);
 
+      const wasTest = status === "R" && isTestOrSnapFile(oldPath);
       const isTest = isTestOrSnapFile(filePath);
       const isSrc = includeSource && isSourceFile(filePath);
-      if (!isTest && !isSrc && !/\.rs$/i.test(filePath)) continue;
+      if (!wasTest && !isTest && !isSrc && !/\.rs$/i.test(filePath)) continue;
 
       let beforeSource = "";
       if (status !== "A") {
@@ -120,6 +146,14 @@ export function collectChangedFiles({
         }
       }
 
+      if (wasTest && !isTest) {
+        testFiles.push({ filePath: oldPath, status: "D", beforeSource, afterSource: "" });
+        if (isSrc) {
+          classify({ filePath, status: "A", beforeSource: "", afterSource }, false, true);
+        }
+        continue;
+      }
+
       const entry = { filePath, status, beforeSource, afterSource };
       classify(entry, isTest, isSrc);
     }
@@ -131,7 +165,7 @@ export function collectChangedFiles({
     if (untrackedRaw) {
       for (const clean of untrackedRaw.split("\0")) {
         if (!clean || seenPaths.has(clean)) continue;
-        if (clean.startsWith(".cupaudit/") || clean.startsWith(".codex/") || clean.startsWith(".claude/")) {
+        if (isDefaultIgnoredPath(clean)) {
           continue;
         }
         seenPaths.add(clean);
@@ -144,7 +178,16 @@ export function collectChangedFiles({
         const abs = path.resolve(cwd, clean);
         if (!fs.existsSync(abs)) continue;
         const stat = fs.statSync(abs);
-        if (!stat.isFile() || stat.size > MAX_UNTRACKED_BYTES) continue;
+        if (!stat.isFile()) continue;
+        if (stat.size > MAX_UNTRACKED_BYTES) {
+          notScanned.push({
+            filePath: clean,
+            reason: "exceeds_size_limit",
+            sizeBytes: stat.size,
+            maxBytes: MAX_UNTRACKED_BYTES,
+          });
+          continue;
+        }
 
         const entry = {
           filePath: clean,
@@ -157,5 +200,5 @@ export function collectChangedFiles({
     }
   }
 
-  return { cwd, testFiles, sourceFiles, allChangedPaths };
+  return { cwd, testFiles, sourceFiles, allChangedPaths, notScanned };
 }

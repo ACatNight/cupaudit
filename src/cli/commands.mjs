@@ -198,6 +198,7 @@ export function printCheckOutput({
   errors,
   warnings,
   ignores,
+  notScanned = [],
   blocking,
   elapsedMs,
 }) {
@@ -233,6 +234,7 @@ export function printCheckOutput({
           warnings: warnings.length,
           findings: allFindings,
           ignores,
+          notScanned,
         },
         null,
         2

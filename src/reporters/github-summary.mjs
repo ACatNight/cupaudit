@@ -1,3 +1,5 @@
+import { PKG_VERSION } from "../version.mjs";
+
 function escapeCell(value) {
   return String(value ?? "")
     .replace(/\|/g, "\\|")
@@ -14,7 +16,7 @@ export function formatGithubSummary({
   mode = "working",
   warnOnly = false,
   elapsedMs = null,
-  version = "1.2.4",
+  version = PKG_VERSION,
 } = {}) {
   const blockCount = warnOnly ? 0 : errors.length;
   const warnCount = warnOnly ? errors.length + warnings.length : warnings.length;

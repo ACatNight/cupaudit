@@ -174,7 +174,7 @@ export function writeExemptionLedger(cwd, exemptions, { ledgerRelPath = LEDGER_R
   try {
     head = runGit(["rev-parse", "--short=12", "HEAD"], cwd).trim();
   } catch {
-    // empty repo fallback
+    head = "uncommitted";
   }
 
   const timestamp = new Date().toISOString();
