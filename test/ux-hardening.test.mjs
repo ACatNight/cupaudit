@@ -68,7 +68,12 @@ test("generated runner uses a local entry and preserves both hook formats and bl
   assert.equal(runner("codex", "Stop").status, 2);
   write(shim, "process.exit(17);\n");
   const failed = runner("codex", "Stop");
-  assert.deepEqual([failed.status, failed.stdout, failed.stderr], [0, "", ""]);
+  assert.equal(failed.status, 2);
+  assert.equal(failed.stdout, "");
+  assert.match(failed.stderr, /fail-closed.*exit 17/i);
+  const warnFailed = run(".codex/hooks/cupaudit-diff-guard.mjs", "Stop", "--warn-only");
+  assert.equal(warnFailed.status, 0);
+  assert.match(warnFailed.stderr, /Warning: audit runner failed/i);
 });
 
 test("doctor and targeted uninstall preserve custom hooks, configuration and modified scripts", (t) => {

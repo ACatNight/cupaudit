@@ -44,6 +44,7 @@ export const AXIOMS = [
     rules: [
       "EMPTY_TEST_ADDED",
       "ASSERTION_WEAKENED",
+      "TRIVIAL_ASSERTION_ADDED",
     ],
   },
   {

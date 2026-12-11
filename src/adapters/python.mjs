@@ -261,6 +261,34 @@ function extractPyTestCases(rawSource, filteredRaw, strippedCode) {
   return { testCases, testCaseLines, whitelistedTestCases, expectedLiterals };
 }
 
+function findPyTrivialAssertionSites(rawSource, code) {
+  const sites = [];
+  const rawLines = rawSource.split(/\r?\n/);
+  const codeLines = code.split(/\r?\n/);
+  for (let i = 0; i < codeLines.length; i++) {
+    const line = codeLines[i];
+    const raw = rawLines[i] ?? "";
+    if (/^\s*assert\s+(?:True|1)\s*(?:,.*)?$/.test(line)) {
+      sites.push({ signature: "py:assertTrue", line: i + 1 });
+      continue;
+    }
+    const eq = /^\s*assert\s+(True|False|None|-?\d+(?:\.\d+)?|"[^"]*"|'[^']*')\s*==\s*(True|False|None|-?\d+(?:\.\d+)?|"[^"]*"|'[^']*')\s*(?:,.*)?$/.exec(raw.replace(/#.*$/, ""));
+    if (eq && eq[1] === eq[2]) {
+      sites.push({ signature: `py:assertEq(${eq[1]})`, line: i + 1 });
+      continue;
+    }
+    if (/\bself\.assertTrue\s*\(\s*(?:True|1)\s*(?:,|\))/.test(line)) {
+      sites.push({ signature: "py:self.assertTrue", line: i + 1 });
+      continue;
+    }
+    const selfEq = /\bself\.assertEqual\s*\(\s*(True|False|None|-?\d+(?:\.\d+)?|"[^"]*"|'[^']*')\s*,\s*(True|False|None|-?\d+(?:\.\d+)?|"[^"]*"|'[^']*')\s*(?:,|\))/.exec(raw.replace(/#.*$/, ""));
+    if (selfEq && selfEq[1] === selfEq[2]) {
+      sites.push({ signature: `py:self.assertEqual(${selfEq[1]})`, line: i + 1 });
+    }
+  }
+  return sites;
+}
+
 export function extractPythonSnapshot(rawSource, filePath = "") {
   if (!rawSource) {
     return {
@@ -269,6 +297,7 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
       skips: 0,
       skipSites: [],
       qaSuppressionSites: [],
+      trivialAssertionSites: [],
       onlys: 0,
       assertions: 0,
       strictMatchers: 0,
@@ -323,6 +352,7 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     selfMocks: detectPySelfMocks(filteredRaw, filePath),
     skipSites,
     qaSuppressionSites: findPyQaSuppressionSites(filteredRaw),
+    trivialAssertionSites: findPyTrivialAssertionSites(filteredRaw, code),
     qaSuppressions: countPyQaSuppressions(filteredRaw),
     testCases,
     testCaseLines,

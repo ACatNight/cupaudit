@@ -1,3 +1,5 @@
+import { PKG_VERSION } from "../version.mjs";
+
 /**
  * Static templates scaffolded by `cupaudit init` for Claude Code, OpenAI Codex,
  * and GitHub Actions.
@@ -104,5 +106,5 @@ jobs:
         with:
           node-version: 20
       - name: Run cupaudit on PR diff
-        run: npx cupaudit --base origin/\${{ github.base_ref }} --check-source
+        run: npx --yes cupaudit@${PKG_VERSION} --base origin/\${{ github.base_ref }} --check-source --audit-governance
 `;

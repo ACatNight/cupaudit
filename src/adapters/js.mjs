@@ -243,6 +243,54 @@ function extractJsExpectedLiterals(body, source, bodyStart, testName) {
   return literals;
 }
 
+function normalizeJsLiteral(raw) {
+  const trimmed = raw.trim();
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+    return JSON.stringify(trimmed.slice(1, -1));
+  }
+  return trimmed;
+}
+
+function findJsTrivialAssertionSites(rawSource, code) {
+  const sites = [];
+  const lit = String.raw`(?:true|false|null|undefined|-?\d+(?:\.\d+)?|" *"|' *')`;
+  const eqRe = new RegExp(
+    String.raw`\bexpect\s*\(\s*(${lit})\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*(${lit})\s*\)`,
+    "g",
+  );
+  for (const m of code.matchAll(eqRe)) {
+    const leftStart = m.index + m[0].indexOf(m[1]);
+    const rightStart = m.index + m[0].lastIndexOf(m[2]);
+    const leftRaw = normalizeJsLiteral(rawSource.slice(leftStart, leftStart + m[1].length));
+    const rightRaw = normalizeJsLiteral(rawSource.slice(rightStart, rightStart + m[2].length));
+    if (leftRaw === rightRaw) {
+      sites.push({ signature: `trivial:${leftRaw}`, line: lineAt(rawSource, m.index) });
+    }
+  }
+  const constTruthyRe = /\bexpect\s*\(\s*(true|1)\s*\)\s*\.\s*(?:toBeTruthy|toBeDefined)\s*\(\s*\)|\bexpect\s*\(\s*(false|0|null|undefined)\s*\)\s*\.\s*toBeFalsy\s*\(\s*\)/g;
+  for (const m of code.matchAll(constTruthyRe)) {
+    sites.push({ signature: `trivial:${m[0].replace(/\s+/g, "")}`, line: lineAt(rawSource, m.index) });
+  }
+  const assertOkRe = /\bassert(?:\s*\.\s*ok)?\s*\(\s*(true|1)\s*(?:,|\))/g;
+  for (const m of code.matchAll(assertOkRe)) {
+    sites.push({ signature: `trivial:assert(${m[1]})`, line: lineAt(rawSource, m.index) });
+  }
+  const assertEqRe = new RegExp(
+    String.raw`\bassert\s*\.\s*(?:strictEqual|equal|deepStrictEqual|deepEqual)\s*\(\s*(${lit})\s*,\s*(${lit})\s*(?:,|\))`,
+    "g",
+  );
+  for (const m of code.matchAll(assertEqRe)) {
+    const leftStart = m.index + m[0].indexOf(m[1]);
+    const rightStart = m.index + m[0].lastIndexOf(m[2]);
+    const leftRaw = normalizeJsLiteral(rawSource.slice(leftStart, leftStart + m[1].length));
+    const rightRaw = normalizeJsLiteral(rawSource.slice(rightStart, rightStart + m[2].length));
+    if (leftRaw === rightRaw) {
+      sites.push({ signature: `trivial:assertEq(${leftRaw})`, line: lineAt(rawSource, m.index) });
+    }
+  }
+  return sites;
+}
+
 export function extractJsSnapshot(rawSource, filePath = "") {
   if (!rawSource) {
     return {
@@ -251,6 +299,7 @@ export function extractJsSnapshot(rawSource, filePath = "") {
       skips: 0,
       skipSites: [],
       qaSuppressionSites: [],
+      trivialAssertionSites: [],
       onlys: 0,
       assertions: 0,
       strictMatchers: 0,
@@ -304,6 +353,7 @@ export function extractJsSnapshot(rawSource, filePath = "") {
     selfMocks: detectSelfMocks(filteredRaw, filePath),
     skipSites,
     qaSuppressionSites: findJsQaSuppressionSites(filteredRaw, code, { allowDocumentedTsExpectError: /\.[cm]?tsx?$/i.test(filePath) }),
+    trivialAssertionSites: findJsTrivialAssertionSites(filteredRaw, code),
     qaSuppressions: findJsQaSuppressionSites(filteredRaw, code, { allowDocumentedTsExpectError: /\.[cm]?tsx?$/i.test(filePath) }).length,
     testCases,
     testCaseLines,

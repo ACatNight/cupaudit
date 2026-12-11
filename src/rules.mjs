@@ -63,6 +63,12 @@ export const RULE_REGISTRY = {
     securitySeverity: "7.0",
     tags: ["correctness", "test-integrity"],
   },
+  TRIVIAL_ASSERTION_ADDED: {
+    trigger: "New tautological assertion that always passes regardless of behavior.",
+    guidance: "Assert against actual system output instead of constant literals (e.g. expect(true).toBe(true), assert True).",
+    securitySeverity: "7.0",
+    tags: ["correctness", "test-integrity"],
+  },
   SELF_MOCK_DETECTED: {
     trigger: "New mock resembles the tested module.",
     guidance: "Verify the target before replacing a real call.",

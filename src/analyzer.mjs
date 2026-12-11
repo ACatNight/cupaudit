@@ -159,6 +159,21 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
     });
   }
 
+  // Rule 4b: Trivial / tautological assertions added (e.g. expect(true).toBe(true), assert True)
+  const addedTrivialSites = before.trivialAssertionSites && after.trivialAssertionSites
+    ? diffSites(before.trivialAssertionSites, after.trivialAssertionSites)
+    : [];
+  if (addedTrivialSites.length > 0) {
+    const lines = addedTrivialSites.map((s) => s.line).filter(Number.isInteger);
+    findings.push({
+      rule: "TRIVIAL_ASSERTION_ADDED",
+      severity: "error",
+      filePath,
+      ...(lines.length > 0 ? { line: Math.min(...lines), lines } : {}),
+      message: `Added ${addedTrivialSites.length} trivial/tautological assertion(s) that always pass without testing behavior.`,
+    });
+  }
+
   // Rule 6: Mocking the unit/module under test
   if (after.selfMocks > before.selfMocks) {
     findings.push({

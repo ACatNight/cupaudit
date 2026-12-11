@@ -38,8 +38,13 @@ function jsExclusions(source, base) {
     const isExclusion = char === "[" && parent?.char === "{" && (
       base.startsWith("vitest.") ? parent.key === "test" && key === "exclude" : key === "testPathIgnorePatterns"
     );
+    const isDiscovery = char === "[" && parent?.char === "{" && (
+      base.startsWith("vitest.")
+        ? parent.key === "test" && key === "include"
+        : key === "testMatch" || key === "testRegex"
+    );
     containers.push({ char, key });
-    if (!isExclusion) continue;
+    if (!isExclusion && !isDiscovery) continue;
 
     let cursor = index + 1;
     while (cursor < code.length) {
@@ -49,7 +54,11 @@ function jsExclusions(source, base) {
       if (item) {
         const start = cursor + item[0].indexOf(item[1]);
         const value = source.slice(start + 1, cursor + item[0].lastIndexOf(item[1]));
-        entries.push({ signature: key + ":" + value, line: lineAt(source, start) });
+        entries.push({
+          kind: isDiscovery ? "discovery" : "exclusion",
+          signature: key + ":" + value,
+          line: lineAt(source, start),
+        });
       }
       if (code[end] === "]") break;
       cursor = end + 1;
@@ -121,10 +130,15 @@ function pythonExclusions(source, base) {
   }
 
   const entries = [];
+  const discoveryKeys = new Set(["testpaths", "python_files", "python_classes", "python_functions"]);
   for (const { name, args } of options) {
     if (name === "norecursedirs") {
       for (const { arg, line } of args) {
-        if (arg) entries.push({ signature: name + ":" + arg, line });
+        if (arg) entries.push({ kind: "exclusion", signature: name + ":" + arg, line });
+      }
+    } else if (discoveryKeys.has(name)) {
+      for (const { arg, line } of args) {
+        if (arg) entries.push({ kind: "discovery", signature: name + ":" + arg, line });
       }
     }
     if (name !== "addopts") continue;
@@ -135,7 +149,7 @@ function pythonExclusions(source, base) {
       else if (arg === "--ignore" && args[index + 1] && !args[index + 1].arg.startsWith("-")) {
         ignored = args[++index].arg;
       }
-      if (ignored) entries.push({ signature: name + ":" + ignored, line });
+      if (ignored) entries.push({ kind: "exclusion", signature: name + ":" + ignored, line });
     }
   }
   return entries;
@@ -146,18 +160,43 @@ export function evaluateTestConfigExclusions({ filePath, beforeSource, afterSour
   const extract = /^(?:vitest|jest)\./.test(base)
     ? (source) => jsExclusions(source, base)
     : (source) => pythonExclusions(source, base);
-  const before = new Set(extract(beforeSource).map(({ signature }) => signature));
-  const after = new Map();
-  for (const { signature, line } of extract(afterSource)) {
-    if (!before.has(signature) && !after.has(signature)) after.set(signature, line);
+  const beforeItems = extract(beforeSource);
+  const afterItems = extract(afterSource);
+
+  const beforeExcl = new Set(beforeItems.filter((i) => i.kind !== "discovery").map((i) => i.signature));
+  const addedExcl = new Map();
+  for (const item of afterItems) {
+    if (item.kind !== "discovery" && !beforeExcl.has(item.signature) && !addedExcl.has(item.signature)) {
+      addedExcl.set(item.signature, item.line);
+    }
   }
-  if (after.size === 0) return [];
-  return [{
-    rule: "TEST_CONFIG_EXCLUSION_ADDED",
-    severity: "warn",
-    filePath,
-    line: Math.min(...after.values()),
-    lines: [...after.values()],
-    message: `Added ${after.size} new test exclusion/ignore rule(s) in ${base} — verify tests are not being silently skipped.`,
-  }];
+
+  const beforeDisc = beforeItems.filter((i) => i.kind === "discovery");
+  const afterDisc = afterItems.filter((i) => i.kind === "discovery");
+  const afterDiscSet = new Set(afterDisc.map((i) => i.signature));
+  const removedDisc = beforeDisc.filter((i) => !afterDiscSet.has(i.signature));
+
+  const findings = [];
+  if (addedExcl.size > 0) {
+    findings.push({
+      rule: "TEST_CONFIG_EXCLUSION_ADDED",
+      severity: "warn",
+      filePath,
+      line: Math.min(...addedExcl.values()),
+      lines: [...addedExcl.values()],
+      message: `Added ${addedExcl.size} new test exclusion/ignore rule(s) in ${base} — verify tests are not being silently skipped.`,
+    });
+  }
+  if (removedDisc.length > 0) {
+    const lines = afterDisc.length > 0 ? afterDisc.map((i) => i.line) : removedDisc.map((i) => i.line);
+    findings.push({
+      rule: "TEST_CONFIG_EXCLUSION_ADDED",
+      severity: "warn",
+      filePath,
+      line: Math.min(...lines),
+      lines,
+      message: `Removed or modified ${removedDisc.length} test discovery pattern(s) in ${base} (${removedDisc.map((i) => i.signature).join(", ")}) — verify test coverage was not silently narrowed.`,
+    });
+  }
+  return findings;
 }

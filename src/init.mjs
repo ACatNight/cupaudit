@@ -2,10 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { runGit } from "./git.mjs";
 import { GITHUB_WORKFLOW_YML, SHELL_GUARD_SCRIPT } from "./templates/hooks.mjs";
+import { PKG_VERSION } from "./version.mjs";
 
 export { SHELL_GUARD_SCRIPT };
 
-const DIFF_GUARD = fs.readFileSync(new URL("../src/diff-guard.mjs", import.meta.url), "utf8");
+const DIFF_GUARD = fs.readFileSync(new URL("../src/diff-guard.mjs", import.meta.url), "utf8").replace(/const PINNED_PKG = "cupaudit@[^"]+";/, `const PINNED_PKG = "cupaudit@${PKG_VERSION}";`);
 const DESCRIPTIONS = {
   PreToolUse: "cupaudit checking shell safety",
   PostToolUse: "cupaudit scanning test & code diff",
@@ -136,7 +137,7 @@ const HOOK_BLOCK = [
   'elif command -v cupaudit >/dev/null 2>&1; then',
   '  cupaudit --staged --check-source || exit 1',
   'else',
-  '  npx --offline --yes cupaudit --staged --check-source || exit 1',
+  `  npx --offline --yes cupaudit@${PKG_VERSION} --staged --check-source || exit 1`,
   'fi',
   HOOK_END,
   "",

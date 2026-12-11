@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process";
 import { evaluateFileChange } from "../src/analyzer.mjs";
 import { evaluateSourceGuards } from "../src/source-guard.mjs";
 import { collectChangedFiles } from "../src/git.mjs";
+import { GITHUB_WORKFLOW_YML } from "../src/templates/hooks.mjs";
+import { PKG_VERSION } from "../src/version.mjs";
 
 function initTempRepo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cupaudit-hardening-"));
@@ -214,5 +216,101 @@ describe("v1.2.4 audit hardening (F-01 through F-04 & default scope)", () => {
     const swallowed = lazyComments.find((f) => f.rule === "SILENT_ERROR_SWALLOWED");
     assert.ok(swallowed);
     assert.equal(swallowed.lines?.length, 3);
+  });
+
+  it("N-02: pins cupaudit CLI version and enables --audit-governance in generated GitHub workflow", () => {
+    assert.match(GITHUB_WORKFLOW_YML, new RegExp(`npx --yes cupaudit@${PKG_VERSION.replace(/\./g, "\\.")}`));
+    assert.match(GITHUB_WORKFLOW_YML, /--audit-governance/);
+  });
+
+  it("N-03: catches newly added trivial/tautological assertions in JS/TS and Python without flagging legacy ones", () => {
+    const jsSwap = evaluateFileChange({
+      filePath: "src/order.test.ts",
+      status: "M",
+      beforeSource: `it("legacy", () => {
+  expect(1).toBe(1);
+});
+it("charges", () => {
+  expect(charge(10)).toBe(10);
+});
+`,
+      afterSource: `it("legacy", () => {
+  expect(1).toBe(1);
+});
+it("charges", () => {
+  expect(true).toBe(true);
+});
+`,
+    });
+    const jsTrivial = jsSwap.find((f) => f.rule === "TRIVIAL_ASSERTION_ADDED");
+    assert.ok(jsTrivial);
+    assert.equal(jsTrivial.line, 5);
+
+    const jsAssertOk = evaluateFileChange({
+      filePath: "src/pay.test.js",
+      status: "M",
+      beforeSource: `test("pays", () => { assert.strictEqual(pay(), 200); });
+`,
+      afterSource: `test("pays", () => { assert.ok(true); });
+`,
+    });
+    assert.ok(jsAssertOk.some((f) => f.rule === "TRIVIAL_ASSERTION_ADDED"));
+
+    const pySwap = evaluateFileChange({
+      filePath: "tests/test_order.py",
+      status: "M",
+      beforeSource: `def test_charge():
+    assert charge(10) == 10
+`,
+      afterSource: `def test_charge():
+    assert True
+`,
+    });
+    assert.ok(pySwap.some((f) => f.rule === "TRIVIAL_ASSERTION_ADDED"));
+
+    const pyEq = evaluateFileChange({
+      filePath: "tests/test_order.py",
+      status: "M",
+      beforeSource: `def test_charge():
+    assert charge(10) == 10
+`,
+      afterSource: `def test_charge():
+    assert 1 == 1
+`,
+    });
+    assert.ok(pyEq.some((f) => f.rule === "TRIVIAL_ASSERTION_ADDED"));
+  });
+
+  it("N-04: catches narrowed or modified test discovery settings in Vitest, Jest, and pytest configs", () => {
+    const vitestNarrowed = evaluateSourceGuards({
+      filePath: "vitest.config.ts",
+      beforeSource: `export default { test: { include: ["**/*.test.ts"] } };
+`,
+      afterSource: `export default { test: { include: ["src/smoke.test.ts"] } };
+`,
+    });
+    assert.ok(vitestNarrowed.some((f) => f.rule === "TEST_CONFIG_EXCLUSION_ADDED"));
+
+    const jestNarrowed = evaluateSourceGuards({
+      filePath: "jest.config.js",
+      beforeSource: `module.exports = { testMatch: ["**/*.spec.ts", "**/*.test.ts"] };
+`,
+      afterSource: `module.exports = { testMatch: ["src/only.spec.ts"] };
+`,
+    });
+    assert.ok(jestNarrowed.some((f) => f.rule === "TEST_CONFIG_EXCLUSION_ADDED"));
+
+    const pytestNarrowed = evaluateSourceGuards({
+      filePath: "pytest.ini",
+      beforeSource: `[pytest]
+testpaths = tests integration
+python_files = test_*.py
+`,
+      afterSource: `[pytest]
+testpaths = tests
+python_files = test_smoke.py
+`,
+    });
+    assert.ok(pytestNarrowed.some((f) => f.rule === "TEST_CONFIG_EXCLUSION_ADDED"));
   });
 });

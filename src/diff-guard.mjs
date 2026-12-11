@@ -4,11 +4,13 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+const PINNED_PKG = "cupaudit@1.2.5";
 const cwd = fileURLToPath(new URL("../../", import.meta.url));
 const [event, ...options] = process.argv.slice(2);
 const deadline = Date.now() + 24_000;
+const warnOnly = options.includes("--warn-only") || options.includes("--no-fail");
 const args = ["--hook", "--check-source"];
-if (options.includes("--warn-only") || options.includes("--no-fail")) args.push("--warn-only");
+if (warnOnly) args.push("--warn-only");
 const env = {
   ...process.env,
   CUPAUDIT_STOP_ACTIVE: "",
@@ -22,6 +24,8 @@ if (!process.stdin.isTTY) {
     if (env.CUPAUDIT_DEBUG) console.error("[cupaudit] No valid hook payload.");
   }
 }
+let completed = false;
+let lastFailure = "";
 function run(command, argv, shim = false) {
   const result = spawnSync(command, argv, {
     cwd, env, encoding: "utf8", windowsHide: true,
@@ -32,10 +36,15 @@ function run(command, argv, shim = false) {
     process.stdout.write(result.stdout);
     process.stderr.write(result.stderr);
     process.exitCode = result.status;
+    completed = true;
     return true;
   }
+  const reason = result.error?.code ?? (result.signal ? "signal " + result.signal : "exit " + result.status);
   if (result.error?.code !== "ENOENT" && result.status !== 127 && result.status !== 9009) {
-    if (env.CUPAUDIT_DEBUG) console.error("[cupaudit] Hook runner failed:", result.error?.code ?? result.status);
+    lastFailure = reason;
+    if (env.CUPAUDIT_DEBUG) console.error("[cupaudit] Hook runner failed:", reason);
+  } else if (!lastFailure) {
+    lastFailure = reason;
   }
   return false;
 }
@@ -48,9 +57,19 @@ try {
     JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8")).name === "cupaudit") {
     run(process.execPath, [self, ...args]);
   } else if (!run("cupaudit", args, true) &&
-    !run("npx", ["--offline", "--yes", "cupaudit", ...args], true) && Date.now() < deadline) {
-    run("npx", ["--yes", "cupaudit", ...args], true);
+    !run("npx", ["--offline", "--yes", PINNED_PKG, ...args], true) && Date.now() < deadline) {
+    run("npx", ["--yes", PINNED_PKG, ...args], true);
   }
 } catch (error) {
+  lastFailure = error.message;
   if (env.CUPAUDIT_DEBUG) console.error("[cupaudit] Hook runner failed:", error.message);
+}
+if (!completed) {
+  const detail = lastFailure || "cupaudit runner did not complete";
+  if (warnOnly || env.CUPAUDIT_FAIL_OPEN === "1") {
+    process.stderr.write(`[cupaudit] Warning: audit runner failed (${detail}); continuing due to warn-only / CUPAUDIT_FAIL_OPEN=1.\n`);
+  } else {
+    process.stderr.write(`[cupaudit] Blocked (fail-closed): audit runner failed or timed out (${detail}). Set CUPAUDIT_FAIL_OPEN=1 to bypass.\n`);
+    process.exitCode = 2;
+  }
 }
