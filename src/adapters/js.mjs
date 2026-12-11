@@ -103,9 +103,11 @@ function detectSelfMocks(rawSource, filePath) {
 const JS_QA_COMMENT_RE = /(?:\/\/|\/\*)\s*(?:@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable(?:-next-line|-line)?|biome-ignore)\b/gi;
 const JS_SKIP_RE = /\b(?:(?:it|test|describe|QUnit)\s*\.\s*(?:skip|todo)|xit|xtest|xdescribe)\s*\(/g;
 
-export function findJsQaSuppressionSites(filteredRaw, strippedCode) {
+export function findJsQaSuppressionSites(filteredRaw, strippedCode, { allowDocumentedTsExpectError = false } = {}) {
+  const commentSites = extractMatchSites(filteredRaw, filteredRaw, JS_QA_COMMENT_RE, { pairNextLine: true })
+    .filter((site) => !(allowDocumentedTsExpectError && /(?:\/\/|\/\*)\s*@ts-expect-error\s+\S/i.test(site.signature)));
   return [
-    ...extractMatchSites(filteredRaw, filteredRaw, JS_QA_COMMENT_RE, { pairNextLine: true }),
+    ...commentSites,
     ...extractMatchSites(filteredRaw, strippedCode, /\bas\s+any\b/g),
   ];
 }
@@ -138,7 +140,7 @@ function findJsAssertionHelpers(strippedCode) {
   return helpers;
 }
 
-function extractJsTestCases(rawSource, filteredRaw, strippedCode) {
+function extractJsTestCases(rawSource, filteredRaw, strippedCode, filePath = "") {
   const testCases = Object.create(null);
   const testCaseLines = Object.create(null);
   const expectedLiterals = [];
@@ -202,6 +204,9 @@ function extractJsTestCases(rawSource, filteredRaw, strippedCode) {
     let caseAssertions = countMatches(body, JS_ASSERTION_RE);
     if (caseAssertions === 0 && helperCallRe) {
       caseAssertions = countMatches(body, helperCallRe);
+    }
+    if (caseAssertions === 0 && /\.[cm]?tsx?$/i.test(filePath)) {
+      caseAssertions = countMatches(filteredRaw.slice(bodyStart, bodyEnd), /(?:\/\/|\/\*)\s*@ts-expect-error\b/gi);
     }
     testCases[key] = caseAssertions;
     expectedLiterals.push(...extractJsExpectedLiterals(body, filteredRaw, bodyStart, key));
@@ -286,7 +291,7 @@ export function extractJsSnapshot(rawSource, filePath = "") {
 
   const strictRegex = new RegExp(`\\.(?:${STRICT_MATCHERS.join("|")})\\s*\\(`, "g");
   const weakRegex = new RegExp(`\\.(?:${WEAK_MATCHERS.join("|")})\\s*\\(`, "g");
-  const { testCases, testCaseLines, whitelistedTestCases, expectedLiterals } = extractJsTestCases(rawSource, filteredRaw, code);
+  const { testCases, testCaseLines, whitelistedTestCases, expectedLiterals } = extractJsTestCases(rawSource, filteredRaw, code, filePath);
 
   return {
     language: "js",
@@ -298,8 +303,8 @@ export function extractJsSnapshot(rawSource, filePath = "") {
     weakMatchers: countMatches(code, weakRegex),
     selfMocks: detectSelfMocks(filteredRaw, filePath),
     skipSites,
-    qaSuppressionSites: findJsQaSuppressionSites(filteredRaw, code),
-    qaSuppressions: countJsQaSuppressions(filteredRaw, code),
+    qaSuppressionSites: findJsQaSuppressionSites(filteredRaw, code, { allowDocumentedTsExpectError: /\.[cm]?tsx?$/i.test(filePath) }),
+    qaSuppressions: findJsQaSuppressionSites(filteredRaw, code, { allowDocumentedTsExpectError: /\.[cm]?tsx?$/i.test(filePath) }).length,
     testCases,
     testCaseLines,
     whitelistedTestCases,

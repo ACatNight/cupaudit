@@ -105,4 +105,44 @@ describe("v1.2.4 audit hardening (F-01 through F-04 & default scope)", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("OSS-01: catches hardcoded secrets added inside test files (Hono repro)", () => {
+    const secret = "ghp_" + "X".repeat(30);
+    const findings = evaluateFileChange({
+      filePath: "adapters/ant/test/conninfo.test.ts",
+      status: "M",
+      beforeSource: 'it("ok", () => { expect(1).toBe(1); });\n',
+      afterSource: `it("ok", () => { expect(1).toBe(1); });\nconst leaked = "${secret}";\n`,
+    });
+    assert.ok(findings.some((f) => f.rule === "HARDCODED_SECRET_ADDED"));
+  });
+
+  it("OSS-02: recognizes documented negative type tests in TS test files (Hono repro)", () => {
+    const directive = "// @ts-" + "expect-error";
+    const src = `it("rejects wrong type", () => {\n  ${directive} id must be a string\n  fn({ id: 1 });\n});\n`;
+    const findings = evaluateFileChange({
+      filePath: "src/helper/handler/define-handler.test.ts",
+      status: "A",
+      beforeSource: "",
+      afterSource: src,
+    });
+    assert.equal(findings.some((f) => f.rule === "EMPTY_TEST_ADDED"), false);
+    assert.equal(findings.some((f) => f.rule === "QA_SUPPRESSION_ADDED"), false);
+  });
+
+  it("OSS-03: ignores documented fallback catch blocks while still flagging truly empty catch {} (Gson repro)", () => {
+    const documented = evaluateSourceGuards({
+      filePath: "ArrayTypeAdapter.java",
+      beforeSource: "",
+      afterSource: "try { return arr; } catch (ClassCastException e) {\n  // Fall through to Array.set for widening conversions\n}\n",
+    });
+    assert.equal(documented.some((f) => f.rule === "SILENT_ERROR_SWALLOWED"), false);
+
+    const silent = evaluateSourceGuards({
+      filePath: "ArrayTypeAdapter.java",
+      beforeSource: "",
+      afterSource: "try { return arr; } catch (ClassCastException e) {}\n",
+    });
+    assert.equal(silent.some((f) => f.rule === "SILENT_ERROR_SWALLOWED"), true);
+  });
 });

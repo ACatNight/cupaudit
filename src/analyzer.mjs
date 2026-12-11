@@ -2,6 +2,7 @@ import { extractTestSnapshot } from "./adapters/index.mjs";
 import { isTestOrSnapFile } from "./git.mjs";
 import path from "node:path";
 import { diffSites, findNewlyAddedLines } from "./line-diff.mjs";
+import { evaluateSecretGuard } from "./guards/code.mjs";
 
 function hasCoOccurringSourceChange(testFilePath, allChangedPaths) {
   const base = path.basename(testFilePath);
@@ -44,6 +45,7 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
   if (!before || !after) return findings;
 
   if (after.hasFileIgnore) return findings;
+  findings.push(...evaluateSecretGuard({ filePath, beforeSource, afterSource }));
 
   // Rule 1: New .skip / xfail / .only (identity-aware diff so moving skip to another test is caught)
   const addedSkipSites = before.skipSites && after.skipSites

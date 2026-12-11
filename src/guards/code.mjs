@@ -127,11 +127,43 @@ function evaluateSubmitLocks(filePath, beforeCode, afterCode) {
   return findings;
 }
 
-function findSwallowedErrors(code, pattern) {
-  return Array.from(code.matchAll(pattern), (match) => ({
-    signature: match[0].replace(/\s+/g, ""),
-    line: lineAt(code, match.index),
-  }));
+function hasIntentionalCatchComment(rawSource, index, length) {
+  if (!rawSource) return false;
+  const slice = rawSource.slice(index, index + length);
+  const open = slice.indexOf("{");
+  const close = slice.lastIndexOf("}");
+  if (open < 0 || close <= open) return false;
+  const inner = slice.slice(open + 1, close);
+  const commentText = inner.replace(/\/\/|\/\*|\*\//g, " ").trim();
+  const words = commentText.match(/[A-Za-z0-9_]+/g) || [];
+  return words.length >= 4 &&
+    /\b(?:fall\s*through|fallback|expected|intentional|optional|already|default|not\s+found|unsupported|unavailable|retry|continue|widening|benign)\b/i.test(commentText);
+}
+
+function findSwallowedErrors(code, pattern, rawSource = "") {
+  const results = [];
+  for (const match of code.matchAll(pattern)) {
+    if (rawSource && hasIntentionalCatchComment(rawSource, match.index, match[0].length)) {
+      continue;
+    }
+    results.push({
+      signature: match[0].replace(/\s+/g, ""),
+      line: lineAt(code, match.index),
+    });
+  }
+  return results;
+}
+
+export function evaluateSecretGuard({ filePath, beforeSource = "", afterSource = "" }) {
+  const addedSecrets = diffSites(findSecrets(beforeSource), findSecrets(afterSource));
+  if (addedSecrets.length === 0) return [];
+  return [{
+    rule: "HARDCODED_SECRET_ADDED",
+    severity: "error",
+    filePath,
+    line: addedSecrets[0].line,
+    message: `Added ${addedSecrets.length} potential hardcoded secret/API key(s). Move credentials to environment variables.`,
+  }];
 }
 
 function newMatchLines(before, after) {
@@ -151,16 +183,7 @@ function newMatchLines(before, after) {
 export function evaluateCodeGuards({ filePath, beforeSource = "", afterSource = "" }) {
   const findings = [];
 
-  const addedSecrets = diffSites(findSecrets(beforeSource), findSecrets(afterSource));
-  if (addedSecrets.length > 0) {
-    findings.push({
-      rule: "HARDCODED_SECRET_ADDED",
-      severity: "error",
-      filePath,
-      line: addedSecrets[0].line,
-      message: `Added ${addedSecrets.length} potential hardcoded secret/API key(s). Move credentials to environment variables.`,
-    });
-  }
+  findings.push(...evaluateSecretGuard({ filePath, beforeSource, afterSource }));
 
   const isJs = /\.[cm]?[jt]sx?$/i.test(filePath);
   const isPy = /\.py$/i.test(filePath);
@@ -189,8 +212,8 @@ export function evaluateCodeGuards({ filePath, beforeSource = "", afterSource = 
     }
 
     const catchPattern = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g;
-    const beforeCatch = findSwallowedErrors(beforeCode, catchPattern);
-    const afterCatch = findSwallowedErrors(afterCode, catchPattern);
+    const beforeCatch = findSwallowedErrors(beforeCode, catchPattern, beforeFiltered);
+    const afterCatch = findSwallowedErrors(afterCode, catchPattern, afterFiltered);
     if (afterCatch.length > beforeCatch.length) {
       const lines = newMatchLines(beforeCatch, afterCatch);
       findings.push({
@@ -277,8 +300,8 @@ export function evaluateCodeGuards({ filePath, beforeSource = "", afterSource = 
       });
     }
     const catchPattern = /\bcatch\s*\([^)]*\)\s*\{\s*\}/g;
-    const beforeCatch = findSwallowedErrors(beforeCode, catchPattern);
-    const afterCatch = findSwallowedErrors(afterCode, catchPattern);
+    const beforeCatch = findSwallowedErrors(beforeCode, catchPattern, beforeSource);
+    const afterCatch = findSwallowedErrors(afterCode, catchPattern, afterSource);
     if (afterCatch.length > beforeCatch.length) {
       const lines = newMatchLines(beforeCatch, afterCatch);
       findings.push({
