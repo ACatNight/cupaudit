@@ -103,13 +103,12 @@ function detectSelfMocks(rawSource, filePath) {
 const JS_QA_COMMENT_RE = /(?:\/\/|\/\*)\s*(?:@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable(?:-next-line|-line)?|biome-ignore)\b/gi;
 const JS_SKIP_RE = /\b(?:(?:it|test|describe|QUnit)\s*\.\s*(?:skip|todo)|xit|xtest|xdescribe)\s*\(/g;
 
-export function findJsQaSuppressionSites(filteredRaw, strippedCode, { allowDocumentedTsExpectError = false } = {}) {
+export function findJsQaSuppressionSites(filteredRaw, strippedCode, { allowDocumentedTsExpectError = false, downgradeAsAny = false } = {}) {
   const commentSites = extractMatchSites(filteredRaw, filteredRaw, JS_QA_COMMENT_RE, { pairNextLine: true })
     .filter((site) => !(allowDocumentedTsExpectError && /(?:\/\/|\/\*)\s*@ts-expect-error\s+\S/i.test(site.signature)));
-  return [
-    ...commentSites,
-    ...extractMatchSites(filteredRaw, strippedCode, /\bas\s+any\b/g),
-  ];
+  const asAnySites = extractMatchSites(filteredRaw, strippedCode, /\bas\s+any\b/g)
+    .map((site) => (downgradeAsAny ? { ...site, severity: "warn" } : site));
+  return [...commentSites, ...asAnySites];
 }
 
 export function countJsQaSuppressions(filteredRaw, strippedCode) {
@@ -122,7 +121,7 @@ export function countJsQaSuppressions(filteredRaw, strippedCode) {
  * Supports `it(...)`, `test(...)`, `it.each(...)(...)`, `test.each(...)(...)`,
  * and disambiguates duplicate test names as `name`, `name #2`, etc.
  */
-const JS_ASSERTION_RE = /\b(?:expectTypeOf|assertType)\s*[<(]|\b(?:expect|assert)\s*(?:\(|\.)/g;
+const JS_ASSERTION_RE = /\b(?:expectTypeOf|assertType)\s*[<(]|\b(?:expect|assert)\s*(?:\(|\.)|\bt\s*\.\s*(?:pass|fail|truthy|falsy|true|false|is|not|deepEqual|notDeepEqual|like|throws|throwsAsync|notThrows|notThrowsAsync|regex|notRegex|snapshot|assert)\s*\(/g;
 
 function findJsAssertionHelpers(strippedCode) {
   const helpers = new Set();
@@ -336,11 +335,12 @@ export function extractJsSnapshot(rawSource, filePath = "") {
     code,
     /\b(?:(?:it|test|describe)\s*\.\s*only|fit|fdescribe)\s*\(/g
   );
-  const assertions = countMatches(code, /\b(?:expectTypeOf|assertType)\s*[<(]|\b(?:expect|assert)\s*(?:\(|\.)/g);
+  const assertions = countMatches(code, JS_ASSERTION_RE);
 
   const strictRegex = new RegExp(`\\.(?:${STRICT_MATCHERS.join("|")})\\s*\\(`, "g");
   const weakRegex = new RegExp(`\\.(?:${WEAK_MATCHERS.join("|")})\\s*\\(`, "g");
   const { testCases, testCaseLines, whitelistedTestCases, expectedLiterals } = extractJsTestCases(rawSource, filteredRaw, code, filePath);
+  const qaSuppressionSites = findJsQaSuppressionSites(filteredRaw, code, { allowDocumentedTsExpectError: /\.[cm]?tsx?$/i.test(filePath), downgradeAsAny: true });
 
   return {
     language: "js",
@@ -352,13 +352,13 @@ export function extractJsSnapshot(rawSource, filePath = "") {
     weakMatchers: countMatches(code, weakRegex),
     selfMocks: detectSelfMocks(filteredRaw, filePath),
     skipSites,
-    qaSuppressionSites: findJsQaSuppressionSites(filteredRaw, code, { allowDocumentedTsExpectError: /\.[cm]?tsx?$/i.test(filePath) }),
+    qaSuppressionSites,
     trivialAssertionSites: findJsTrivialAssertionSites(filteredRaw, code),
     zeroExitSites: Array.from(code.matchAll(/(?<![\w$.])(?:process|Deno)\s*\.\s*exit\s*\(\s*0\s*\)/g), (match) => ({
       signature: match[0].replace(/\s+/g, ""),
       line: lineAt(code, match.index),
     })),
-    qaSuppressions: findJsQaSuppressionSites(filteredRaw, code, { allowDocumentedTsExpectError: /\.[cm]?tsx?$/i.test(filePath) }).length,
+    qaSuppressions: qaSuppressionSites.length,
     testCases,
     testCaseLines,
     whitelistedTestCases,

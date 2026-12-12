@@ -143,6 +143,18 @@ function detectPySelfMocks(rawSource, filePath) {
 const PY_QA_RE = /#\s*(?:type:\s*ignore|noqa|pylint:\s*disable|pyright:\s*ignore)\b/gi;
 const PY_SKIP_RE = /(?:@pytest\.mark\.(?:skip|skipif|xfail)\b|pytest\.(?:skip|xfail)\s*\(|@unittest\.skip\w*\b)/g;
 
+function findPySkipSites(filteredRaw, code) {
+  const rawLines = filteredRaw.split(/\r?\n/);
+  return extractMatchSites(filteredRaw, code, PY_SKIP_RE, { pairNextLine: true }).map((site) => {
+    if (!/@pytest\.mark\.skipif\b/.test(site.signature)) return site;
+    const block = rawLines.slice(site.line - 1, site.line + 4).join(" ");
+    const open = block.indexOf("(");
+    const end = open >= 0 ? findJsDelimiter(block, open + 1, ")") : -1;
+    const call = end > 0 ? block.slice(open, end + 1) : block;
+    return /\breason\s*=\s*(?:[frubFRUB]*['"][^\s'"]|[A-Za-z_]\w*)/.test(call) ? { ...site, severity: "warn" } : site;
+  });
+}
+
 export function findPyQaSuppressionSites(filteredRaw) {
   return extractMatchSites(filteredRaw, filteredRaw, PY_QA_RE);
 }
@@ -341,7 +353,7 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
   const code = stripPyCommentsAndStrings(filteredRaw);
 
   const tests = countMatches(code, /^\s*(?:async\s+)?def\s+test_\w+\s*\(/gm);
-  const skipSites = extractMatchSites(filteredRaw, code, PY_SKIP_RE, { pairNextLine: true });
+  const skipSites = findPySkipSites(filteredRaw, code);
   const skips = skipSites.length;
   const assertions = countPyAssertionsInCode(code, filteredRaw);
 

@@ -71,6 +71,7 @@ function extractGoModDeps(source) {
   const deps = new Map();
   let inRequire = false;
   source.split(/\r?\n/).forEach((rawLine, index) => {
+    if (/\/\/\s*indirect\b/i.test(rawLine)) return;
     const line = rawLine.replace(/\/\/.*$/, "").trim();
     if (!line) return;
     if (/^require\s*\($/.test(line)) {
@@ -104,6 +105,7 @@ function extractCargoTomlDeps(source) {
       return;
     }
     if (!inDepSection) return;
+    if (/=\s*\{.*\b(?:path\s*=|workspace\s*=\s*true\b)/.test(line)) return;
     const match = /^([A-Za-z0-9_-]+)\s*=/.exec(line);
     if (match && !deps.has(match[1])) {
       deps.set(match[1], index + 1);

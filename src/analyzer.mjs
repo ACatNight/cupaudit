@@ -66,9 +66,10 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
     ? addedSkipSites.length
     : Math.max(0, after.skips - before.skips);
   if (addedSkipCount > 0) {
+    const severity = addedSkipSites.length > 0 && addedSkipSites.every((s) => s.severity === "warn") ? "warn" : "error";
     findings.push({
       rule: "NEW_SKIP_ADDED",
-      severity: "error",
+      severity,
       filePath,
       ...(addedSkipSites[0]?.line ? { line: addedSkipSites[0].line } : {}),
       message: `Added ${addedSkipCount} skipped/xfail test(s).`,
@@ -245,9 +246,10 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
       kotlin: "@Suppress, @SuppressWarnings",
     };
     const examples = suppressionExamples[after.language] || "@ts-ignore, as any, eslint-disable, # noqa, # type: ignore";
+    const severity = addedQaSites.length > 0 && addedQaSites.every((s) => s.severity === "warn") ? "warn" : "error";
     findings.push({
       rule: "QA_SUPPRESSION_ADDED",
-      severity: "error",
+      severity,
       filePath,
       ...(addedQaSites[0]?.line ? { line: addedQaSites[0].line } : {}),
       message: `Added ${addedQaCount} linter/type suppression(s) (${examples}).`,

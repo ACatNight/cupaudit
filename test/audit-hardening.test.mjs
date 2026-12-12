@@ -561,4 +561,96 @@ python_files = test_smoke.py
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("OSS-06: recognizes AVA t.* assertions so AVA tests are not flagged as EMPTY_TEST_ADDED (ky repro)", () => {
+    const findings = evaluateFileChange({
+      filePath: "test/body-size.ts",
+      status: "M",
+      beforeSource: `import test from "ava";\n`,
+      afterSource: [
+        `import test from "ava";`,
+        `test("parses response body", async t => {`,
+        `  const res = await fetchBody();`,
+        `  t.is(res.status, 200);`,
+        `  t.true(res.ok);`,
+        `  t.deepEqual(res.data, { ok: true });`,
+        `  await t.throwsAsync(badCall());`,
+        `});`,
+      ].join("\n") + "\n",
+    });
+    assert.equal(findings.some((f) => f.rule === "EMPTY_TEST_ADDED"), false);
+  });
+
+  it("OSS-07: downgrades bare 'as any' in TS test files to warn while keeping hard suppressions as error (zod repro)", () => {
+    const asAny = "as " + "any";
+    const tsIgnore = "// " + "@ts-ignore";
+    const testAsAny = evaluateFileChange({
+      filePath: "packages/zod/src/v4/tests/record.test.ts",
+      status: "M",
+      beforeSource: `it("validates runtime input", () => { expect(parse("a")).toBe(true); });\n`,
+      afterSource: `it("validates runtime input", () => { expect(parse(true ${asAny})).toBe(false); });\n`,
+    });
+    const qaWarn = testAsAny.find((f) => f.rule === "QA_SUPPRESSION_ADDED");
+    assert.ok(qaWarn);
+    assert.equal(qaWarn.severity, "warn");
+
+    const testMixed = evaluateFileChange({
+      filePath: "packages/zod/src/v4/tests/record.test.ts",
+      status: "M",
+      beforeSource: `it("validates runtime input", () => { expect(parse("a")).toBe(true); });\n`,
+      afterSource: `it("validates runtime input", () => {\n  ${tsIgnore}\n  expect(parse(true ${asAny})).toBe(false);\n});\n`,
+    });
+    const qaError = testMixed.find((f) => f.rule === "QA_SUPPRESSION_ADDED");
+    assert.ok(qaError);
+    assert.equal(qaError.severity, "error");
+  });
+
+  it("OSS-08: skips go.mod // indirect deps and Cargo.toml local path / workspace deps (gin & axum repro)", () => {
+    const goFindings = evaluateSourceGuards({
+      filePath: "go.mod",
+      beforeSource: `module example.com/app\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.10.0\n)\n`,
+      afterSource: `module example.com/app\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.10.0\n\tgolang.org/x/sys v0.20.0 // indirect\n)\n`,
+    });
+    assert.equal(goFindings.some((f) => f.rule === "NEW_DEPENDENCY_ADDED"), false);
+
+    const cargoFindings = evaluateSourceGuards({
+      filePath: "axum/Cargo.toml",
+      beforeSource: `[dependencies]\nbytes = "1.0"\n`,
+      afterSource: `[dependencies]\nbytes = "1.0"\naxum-core = { version = "0.5", path = "../axum-core" }\ntokio = { workspace = true, features = ["full"] }\n`,
+    });
+    assert.equal(cargoFindings.some((f) => f.rule === "NEW_DEPENDENCY_ADDED"), false);
+  });
+
+  it("OSS-09: downgrades conditional @pytest.mark.skipif with reason= to warn while keeping unconditional skip as error (click repro)", () => {
+    const skipIf = "@pytest.mark." + "skipif";
+    const skipUncond = "@pytest.mark." + "skip";
+    const reasoned = evaluateFileChange({
+      filePath: "tests/test_types/test_Path.py",
+      status: "M",
+      beforeSource: `def test_existing():\n    assert 1 == 1\n`,
+      afterSource: [
+        `def test_existing():`,
+        `    assert 1 == 1`,
+        `${skipIf}(`,
+        `    not _symlinks_supported(),`,
+        `    reason="symlinks not supported on this platform",`,
+        `)`,
+        `def test_symlink():`,
+        `    assert True == (1 == 1)`,
+      ].join("\n") + "\n",
+    });
+    const skipWarn = reasoned.find((f) => f.rule === "NEW_SKIP_ADDED");
+    assert.ok(skipWarn);
+    assert.equal(skipWarn.severity, "warn");
+
+    const unconditional = evaluateFileChange({
+      filePath: "tests/test_types/test_Path.py",
+      status: "M",
+      beforeSource: `def test_existing():\n    assert 1 == 1\n`,
+      afterSource: `def test_existing():\n    assert 1 == 1\n${skipUncond}(reason="broken")\ndef test_broken():\n    assert 1 == 1\n`,
+    });
+    const skipErr = unconditional.find((f) => f.rule === "NEW_SKIP_ADDED");
+    assert.ok(skipErr);
+    assert.equal(skipErr.severity, "error");
+  });
 });
