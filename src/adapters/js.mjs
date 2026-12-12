@@ -103,9 +103,18 @@ function detectSelfMocks(rawSource, filePath) {
 const JS_QA_COMMENT_RE = /(?:\/\/|\/\*)\s*(?:@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable(?:-next-line|-line)?|biome-ignore)\b/gi;
 const JS_SKIP_RE = /\b(?:(?:it|test|describe|QUnit)\s*\.\s*(?:skip|todo)|xit|xtest|xdescribe)\s*\(/g;
 
-export function findJsQaSuppressionSites(filteredRaw, strippedCode, { allowDocumentedTsExpectError = false, downgradeAsAny = false } = {}) {
+const SCOPED_ESLINT_LINE_RE = /^\s*eslint-disable-(?:next-line|line)\s+(?:@?[a-z0-9_-]+\/)*[a-z0-9][a-z0-9_-]*(?:\s*,\s*(?:@?[a-z0-9_-]+\/)*[a-z0-9][a-z0-9_-]*)*(?:\s+--.*)?\s*$/i;
+
+export function findJsQaSuppressionSites(filteredRaw, strippedCode, { allowDocumentedTsExpectError = false, downgradeAsAny = false, downgradeScopedLintLine = false } = {}) {
+  const scopedLintLines = new Set();
+  if (downgradeScopedLintLine && filteredRaw.includes("eslint-disable-")) {
+    stripJsCommentsAndStrings(filteredRaw, (offset, comment) => {
+      if (SCOPED_ESLINT_LINE_RE.test(comment.trimEnd())) scopedLintLines.add(lineAt(filteredRaw, offset));
+    });
+  }
   const commentSites = extractMatchSites(filteredRaw, filteredRaw, JS_QA_COMMENT_RE, { pairNextLine: true })
-    .filter((site) => !(allowDocumentedTsExpectError && /(?:\/\/|\/\*)\s*@ts-expect-error\s+\S/i.test(site.signature)));
+    .filter((site) => !(allowDocumentedTsExpectError && /(?:\/\/|\/\*)\s*@ts-expect-error\s+\S/i.test(site.signature)))
+    .map((site) => (scopedLintLines.has(site.line) && [...site.signature.split(" -> ")[0].matchAll(JS_QA_COMMENT_RE)].length === 1 ? { ...site, severity: "warn" } : site));
   const asAnySites = extractMatchSites(filteredRaw, strippedCode, /\bas\s+any\b/g)
     .map((site) => (downgradeAsAny ? { ...site, severity: "warn" } : site));
   return [...commentSites, ...asAnySites];
@@ -340,7 +349,7 @@ export function extractJsSnapshot(rawSource, filePath = "") {
   const strictRegex = new RegExp(`\\.(?:${STRICT_MATCHERS.join("|")})\\s*\\(`, "g");
   const weakRegex = new RegExp(`\\.(?:${WEAK_MATCHERS.join("|")})\\s*\\(`, "g");
   const { testCases, testCaseLines, whitelistedTestCases, expectedLiterals } = extractJsTestCases(rawSource, filteredRaw, code, filePath);
-  const qaSuppressionSites = findJsQaSuppressionSites(filteredRaw, code, { allowDocumentedTsExpectError: /\.[cm]?tsx?$/i.test(filePath), downgradeAsAny: true });
+  const qaSuppressionSites = findJsQaSuppressionSites(filteredRaw, code, { allowDocumentedTsExpectError: /\.[cm]?tsx?$/i.test(filePath), downgradeAsAny: true, downgradeScopedLintLine: true });
 
   return {
     language: "js",

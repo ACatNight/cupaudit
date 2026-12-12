@@ -653,4 +653,57 @@ python_files = test_smoke.py
     assert.ok(skipErr);
     assert.equal(skipErr.severity, "error");
   });
+
+  it("OSS-10: downgrades single-line rule-scoped eslint-disable-next-line in test files to warn while keeping blanket disables as error (ky repro)", () => {
+    const nextLine = "// " + "eslint-disable-next-line";
+    const blockDisable = "/* " + "eslint-disable";
+    const scoped = evaluateFileChange({
+      filePath: "test/retry-decisions.ts",
+      status: "M",
+      beforeSource: `it("retries", () => { expect(1).toBe(1); });\n`,
+      afterSource: `it("retries", () => {\n  ${nextLine} @typescript-eslint/only-throw-error\n  expect(1).toBe(1);\n});\n`,
+    });
+    const scopedFinding = scoped.find((f) => f.rule === "QA_SUPPRESSION_ADDED");
+    assert.ok(scopedFinding);
+    assert.equal(scopedFinding.severity, "warn");
+
+    const blanket = evaluateFileChange({
+      filePath: "test/retry-decisions.ts",
+      status: "M",
+      beforeSource: `it("retries", () => { expect(1).toBe(1); });\n`,
+      afterSource: `it("retries", () => {\n  ${nextLine} -- blanket comment without rule\n  expect(1).toBe(1);\n});\n`,
+    });
+    const blanketFinding = blanket.find((f) => f.rule === "QA_SUPPRESSION_ADDED");
+    assert.ok(blanketFinding);
+    assert.equal(blanketFinding.severity, "error");
+
+    const fileWide = evaluateFileChange({
+      filePath: "test/retry-decisions.ts",
+      status: "M",
+      beforeSource: `it("retries", () => { expect(1).toBe(1); });\n`,
+      afterSource: `${blockDisable} no-new */\nit("retries", () => { expect(1).toBe(1); });\n`,
+    });
+    const fileWideFinding = fileWide.find((f) => f.rule === "QA_SUPPRESSION_ADDED");
+    assert.ok(fileWideFinding);
+    assert.equal(fileWideFinding.severity, "error");
+
+    const beforeSource = 'it("retries", () => { expect(1).toBe(1); });\n';
+    const lineDisable = "eslint-disable" + "-line";
+    for (const [afterSource, severity] of [
+      [beforeSource.trimEnd() + " // " + lineDisable + " no-await-in-loop, no-new\n", "warn"],
+      [nextLine + "\n" + beforeSource, "error"],
+      ["/* " + lineDisable + " no-new */\n" + beforeSource, "error"],
+      ["// " + "@ts-nocheck\n" + beforeSource, "error"],
+      [nextLine + " no-new\n// " + "@ts-ignore\n" + beforeSource, "error"],
+    ]) {
+      const findings = evaluateFileChange({ filePath: "test/retry-decisions.ts", status: "M", beforeSource, afterSource });
+      assert.equal(findings.find((f) => f.rule === "QA_SUPPRESSION_ADDED")?.severity, severity);
+    }
+    const production = evaluateSourceGuards({
+      filePath: "src/retry-decisions.ts",
+      beforeSource: "export const value = 1;\n",
+      afterSource: nextLine + " no-new\nexport const value = 1;\n",
+    });
+    assert.equal(production.find((f) => f.rule === "QA_SUPPRESSION_ADDED")?.severity, "error");
+  });
 });
