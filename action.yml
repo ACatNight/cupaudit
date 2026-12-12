@@ -1,5 +1,5 @@
 name: "cupaudit — AI Coding Guardrail"
-description: "Zero-dependency Git-diff guardrail catching silent .skip, dropped assertions, swallowed errors, secrets, and governance bypasses."
+description: "Zero-dependency Git-diff guardrail catching AI test tampering (.skip, dropped assertions, process.exit(0))."
 author: "CatNight A"
 branding:
   icon: "shield"
