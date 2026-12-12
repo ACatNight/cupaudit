@@ -14,6 +14,9 @@ const MAX_UNTRACKED_BYTES = 1024 * 1024; // 1 MB safety cap
 
 const DEFAULT_IGNORED_DIRS = new Set([
   "node_modules",
+  ".git",
+  "dist",
+  "build",
   "__pycache__",
   ".venv",
   "venv",
@@ -33,6 +36,40 @@ const DEFAULT_IGNORED_DIRS = new Set([
 
 export function isDefaultIgnoredPath(filePath) {
   return String(filePath || "").replace(/\\/g, "/").split("/").some((seg) => DEFAULT_IGNORED_DIRS.has(seg));
+}
+
+function compileIgnoreRule(rawLine) {
+  const trimmed = rawLine.trim().replace(/\\/g, "/");
+  if (!trimmed || trimmed.startsWith("#")) return null;
+  const dirOnly = trimmed.endsWith("/");
+  const clean = trimmed.replace(/^\/+/, "").replace(/\/+$/, "");
+  if (!clean) return null;
+  const escaped = clean
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*\*/g, "::DS::")
+    .replace(/\*/g, "[^/]*")
+    .replace(/\?/g, "[^/]")
+    .replace(/::DS::/g, ".*");
+  const prefix = trimmed.startsWith("/") || clean.includes("/") ? "^" : "(?:^|/)";
+  const suffix = dirOnly ? "(?:/|$)" : "(?:/.*|$)";
+  return new RegExp(prefix + escaped + suffix);
+}
+
+export function loadCupauditIgnore(cwd = process.cwd()) {
+  const ignorePath = path.join(cwd, ".cupauditignore");
+  if (!fs.existsSync(ignorePath)) return [];
+  try {
+    return fs.readFileSync(ignorePath, "utf8").split(/\r?\n/).map(compileIgnoreRule).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function isIgnoredPath(filePath, customRules = []) {
+  const norm = String(filePath || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!norm) return false;
+  if (isDefaultIgnoredPath(norm)) return true;
+  return customRules.some((re) => re.test(norm));
 }
 
 export function runGit(args, cwd, { missing = false, encoding = "utf8", timeout } = {}) {
@@ -87,9 +124,10 @@ export function listDiscoveredTestFiles({ cwd = process.cwd(), mode = "working",
     raw = runGit(["-c", "core.quotePath=false", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd, { missing: true });
   }
   if (!raw) return [];
+  const customRules = loadCupauditIgnore(cwd);
   const files = new Set();
   for (const clean of raw.split("\0")) {
-    if (!clean || isDefaultIgnoredPath(clean) || !isTestOrSnapFile(clean)) continue;
+    if (!clean || isIgnoredPath(clean, customRules) || !isTestOrSnapFile(clean)) continue;
     if (!ref && mode === "working" && !fs.existsSync(path.resolve(cwd, clean))) continue;
     files.add(clean);
   }
@@ -121,6 +159,7 @@ export function collectChangedFiles({
   const allChangedPaths = [];
   const seenPaths = new Set();
   const renamedFromTestSet = new Set();
+  const customRules = loadCupauditIgnore(cwd);
 
   const classify = (entry, isTest, isSource) => {
     const inlineTest = hasInlineTests(entry.filePath, entry.beforeSource, entry.afterSource);
@@ -139,12 +178,16 @@ export function collectChangedFiles({
       if (!filePath) continue;
       if (status === "U") throw new Error("Unmerged Git path: " + filePath);
 
-      if (isDefaultIgnoredPath(filePath) && (status !== "R" || isDefaultIgnoredPath(oldPath))) continue;
+      if (isIgnoredPath(filePath, customRules) && (status !== "R" || isIgnoredPath(oldPath, customRules))) continue;
       seenPaths.add(filePath);
       allChangedPaths.push(filePath);
+      const droppedExplicitTestSuffix =
+        status === "R" && TEST_OR_SNAP_PATTERN.test(oldPath) && !TEST_OR_SNAP_PATTERN.test(filePath);
       if (status === "R") {
         allChangedPaths.push(oldPath);
-        if (isTestOrSnapFile(oldPath) && isTestOrSnapFile(filePath)) renamedFromTestSet.add(oldPath);
+        if (isTestOrSnapFile(oldPath) && isTestOrSnapFile(filePath) && !droppedExplicitTestSuffix) {
+          renamedFromTestSet.add(oldPath);
+        }
       }
 
       const wasTest = status === "R" && isTestOrSnapFile(oldPath);
@@ -165,11 +208,16 @@ export function collectChangedFiles({
           afterSource = runGit(["show", head + ":" + filePath], cwd);
         } else {
           const abs = path.resolve(cwd, filePath);
-          afterSource = fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : "";
+          try {
+            const st = fs.lstatSync(abs);
+            afterSource = st.isFile() ? fs.readFileSync(abs, "utf8") : "";
+          } catch {
+            afterSource = "";
+          }
         }
       }
 
-      if (wasTest && !isTest) {
+      if ((wasTest && !isTest) || droppedExplicitTestSuffix) {
         testFiles.push({ filePath: oldPath, status: "D", beforeSource, afterSource: "" });
         if (isSrc) {
           classify({ filePath, status: "A", beforeSource: "", afterSource }, false, true);
@@ -188,7 +236,7 @@ export function collectChangedFiles({
     if (untrackedRaw) {
       for (const clean of untrackedRaw.split("\0")) {
         if (!clean || seenPaths.has(clean)) continue;
-        if (isDefaultIgnoredPath(clean)) {
+        if (isIgnoredPath(clean, customRules)) {
           continue;
         }
         seenPaths.add(clean);
@@ -199,8 +247,12 @@ export function collectChangedFiles({
         if (!isTest && !isSrc && !/\.rs$/i.test(clean)) continue;
 
         const abs = path.resolve(cwd, clean);
-        if (!fs.existsSync(abs)) continue;
-        const stat = fs.statSync(abs);
+        let stat;
+        try {
+          stat = fs.lstatSync(abs);
+        } catch {
+          continue;
+        }
         if (!stat.isFile()) continue;
         if (stat.size > MAX_UNTRACKED_BYTES) {
           notScanned.push({

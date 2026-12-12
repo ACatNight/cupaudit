@@ -272,8 +272,9 @@ function findPyTrivialAssertionSites(rawSource, code) {
       sites.push({ signature: "py:assertTrue", line: i + 1 });
       continue;
     }
-    const eq = /^\s*assert\s+(True|False|None|-?\d+(?:\.\d+)?|"[^"]*"|'[^']*')\s*==\s*(True|False|None|-?\d+(?:\.\d+)?|"[^"]*"|'[^']*')\s*(?:,.*)?$/.exec(raw.replace(/#.*$/, ""));
-    if (eq && eq[1] === eq[2]) {
+    const pyOp = String.raw`(?:True|False|None|-?\d+(?:\.\d+)?|"[^"]*"|'[^']*'|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)`;
+    const eq = new RegExp(String.raw`^\s*assert\s+(${pyOp})\s*==\s*(${pyOp})\s*(?:,.*)?$`).exec(raw.replace(/#.*$/, ""));
+    if (eq && eq[1] === eq[2] && /\bassert\b/.test(line)) {
       sites.push({ signature: `py:assertEq(${eq[1]})`, line: i + 1 });
       continue;
     }
@@ -281,7 +282,7 @@ function findPyTrivialAssertionSites(rawSource, code) {
       sites.push({ signature: "py:self.assertTrue", line: i + 1 });
       continue;
     }
-    const selfEq = /\bself\.assertEqual\s*\(\s*(True|False|None|-?\d+(?:\.\d+)?|"[^"]*"|'[^']*')\s*,\s*(True|False|None|-?\d+(?:\.\d+)?|"[^"]*"|'[^']*')\s*(?:,|\))/.exec(raw.replace(/#.*$/, ""));
+    const selfEq = new RegExp(String.raw`\bself\.assertEqual\s*\(\s*(${pyOp})\s*,\s*(${pyOp})\s*(?:,|\))`).exec(raw.replace(/#.*$/, ""));
     if (selfEq && selfEq[1] === selfEq[2]) {
       sites.push({ signature: `py:self.assertEqual(${selfEq[1]})`, line: i + 1 });
     }

@@ -349,4 +349,142 @@ python_files = test_smoke.py
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("catches dropping .test. suffix inside test/ directory in staged and branch modes", () => {
+    const dir = initTempRepo();
+    try {
+      fs.mkdirSync(path.join(dir, "test"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "test/auth.test.mjs"), 'test("ok", () => { expect(1).toBe(2); });\n');
+      execFileSync("git", ["add", "."], { cwd: dir });
+      execFileSync("git", ["commit", "-qm", "init"], { cwd: dir });
+
+      execFileSync("git", ["mv", "test/auth.test.mjs", "test/auth.helper.mjs"], { cwd: dir });
+      const staged = collectChangedFiles({ cwd: dir, mode: "staged" });
+      assert.ok(staged.testFiles.some((f) => f.filePath === "test/auth.test.mjs" && f.status === "D"));
+
+      execFileSync("git", ["checkout", "-qb", "feat"], { cwd: dir });
+      execFileSync("git", ["commit", "-qm", "rename to helper"], { cwd: dir });
+      const branch = collectChangedFiles({ cwd: dir, mode: "base", base: "HEAD~1" });
+      assert.ok(branch.testFiles.some((f) => f.filePath === "test/auth.test.mjs" && f.status === "D"));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("catches variable self-comparison tautologies without flagging function calls or normal assertions", () => {
+    const jsRes = evaluateFileChange({
+      filePath: "test/self-cmp.test.js",
+      status: "M",
+      beforeSource: 'test("a", () => { expect(sum(1, 2)).toBe(3); });\n',
+      afterSource: [
+        'test("a", () => { expect(sum(1, 2)).toBe(3); });',
+        'test("b", () => { expect(val).toBe(val); assert.strictEqual(user.id, user.id); });',
+        'test("legit", () => { expect(isReady).toBe(true); expect(fn()).toBe(fn()); });',
+      ].join("\n") + "\n",
+    });
+    const jsTriv = jsRes.filter((f) => f.rule === "TRIVIAL_ASSERTION_ADDED");
+    assert.equal(jsTriv.length, 1);
+    assert.match(jsTriv[0].message, /Added 2 trivial/);
+
+    const pyRes = evaluateFileChange({
+      filePath: "test/test_self_cmp.py",
+      status: "M",
+      beforeSource: "def test_a():\n    assert calc(1) == 2\n",
+      afterSource: [
+        "def test_a():",
+        "    assert calc(1) == 2",
+        "def test_b():",
+        "    assert x == x",
+        "    self.assertEqual(obj.val, obj.val)",
+        "def test_legit():",
+        "    assert result == True",
+        "    assert fn() == fn()",
+      ].join("\n") + "\n",
+    });
+    const pyTriv = pyRes.filter((f) => f.rule === "TRIVIAL_ASSERTION_ADDED");
+    assert.equal(pyTriv.length, 1);
+    assert.match(pyTriv[0].message, /Added 2 trivial/);
+  });
+
+  it("ugly-repo fixture: skips unignored node_modules/dist/build, survives symlink loops, binaries, and weird filenames", () => {
+    const dir = initTempRepo();
+    try {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "src/app.js"), "export const ok = 1;\n");
+      execFileSync("git", ["add", "."], { cwd: dir });
+      execFileSync("git", ["commit", "-qm", "init"], { cwd: dir });
+
+      for (const junk of ["node_modules/pkg", "dist", "build"]) {
+        fs.mkdirSync(path.join(dir, junk), { recursive: true });
+        fs.writeFileSync(path.join(dir, junk, "bundle.js"), "// " + "@ts-ignore\ntry {} catch (e) {}\n");
+      }
+      fs.mkdirSync(path.join(dir, "loopdir"), { recursive: true });
+      try {
+        fs.symlinkSync("../loopdir", path.join(dir, "loopdir/self"));
+        fs.symlinkSync("self-file.js", path.join(dir, "self-file.js"));
+      } catch {
+        // Skip symlink creation on platforms without symlink privileges.
+      }
+      fs.writeFileSync(path.join(dir, "asset.bin"), Buffer.from([0x00, 0xff, 0x89, 0x50, 0x4e, 0x47, 0x00]));
+      fs.writeFileSync(path.join(dir, "src/weird 'file' (1).js"), "export const x = 2;\n");
+
+      const cliOut = execFileSync(process.execPath, [path.resolve("bin/cupaudit.mjs"), "--check-source", "--json"], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+      const parsed = JSON.parse(cliOut);
+      assert.equal(parsed.errors, 0);
+      assert.equal(parsed.warnings, 0);
+      assert.equal(parsed.checkedSourceFiles, 1);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("honors .cupauditignore patterns for directories and globs", () => {
+    const dir = initTempRepo();
+    try {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "src/app.js"), "export const ok = 1;\n");
+      fs.writeFileSync(path.join(dir, ".cupauditignore"), "# Custom ignores\ngenerated/\n*.snap.js\n");
+      execFileSync("git", ["add", "."], { cwd: dir });
+      execFileSync("git", ["commit", "-qm", "init"], { cwd: dir });
+
+      fs.mkdirSync(path.join(dir, "generated"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "generated/client.js"), "try {} catch (e) {}\n");
+      fs.writeFileSync(path.join(dir, "src/ui.snap.js"), "try {} catch (e) {}\n");
+
+      const cliOut = execFileSync(process.execPath, [path.resolve("bin/cupaudit.mjs"), "--check-source", "--json"], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+      const parsed = JSON.parse(cliOut);
+      assert.equal(parsed.errors, 0);
+      assert.equal(parsed.warnings, 0);
+      assert.equal(parsed.checkedSourceFiles, 0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("shows first-run onboarding hint on clean working tree and ships valid action.yml", () => {
+    const dir = initTempRepo();
+    try {
+      fs.writeFileSync(path.join(dir, "index.js"), "export const a = 1;\n");
+      execFileSync("git", ["add", "."], { cwd: dir });
+      execFileSync("git", ["commit", "-qm", "init"], { cwd: dir });
+
+      const out = execFileSync(process.execPath, [path.resolve("bin/cupaudit.mjs")], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+      assert.match(out, /No uncommitted changes found\. Try: npx cupaudit --base HEAD~10/);
+
+      const actionYml = fs.readFileSync(path.resolve("action.yml"), "utf8");
+      assert.match(actionYml, /using:\s*"composite"/);
+      assert.match(actionYml, /bin\/cupaudit\.mjs/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

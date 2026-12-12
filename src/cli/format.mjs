@@ -32,12 +32,16 @@ export function formatDoctorReport(report, stream = process.stdout) {
     .join("\n");
 }
 
-export function formatPassSummary({ testCount, sourceCount, activeBrief, elapsedMs, stream = process.stdout }) {
+export function formatPassSummary({ testCount, sourceCount, activeBrief, elapsedMs, mode = "", stream = process.stdout }) {
   const { GREEN, BRAND, DIM, BOLD, RESET, ok, dot } = theme(stream);
   const parts = [`${testCount} test`, `${sourceCount} source/manifest`];
   if (activeBrief) parts.push(`brief "${activeBrief.task}" honored`);
   if (typeof elapsedMs === "number") parts.push(`${elapsedMs}ms`);
-  return `${GREEN}${ok}${RESET} ${BOLD}${BRAND}cupaudit${RESET} passed ${DIM}${dot} ${parts.join(` ${dot} `)}${RESET}`;
+  const line = `${GREEN}${ok}${RESET} ${BOLD}${BRAND}cupaudit${RESET} passed ${DIM}${dot} ${parts.join(` ${dot} `)}${RESET}`;
+  if (testCount === 0 && sourceCount === 0 && mode === "working") {
+    return `${line}\n${DIM}  No uncommitted changes found. Try: npx cupaudit --base HEAD~10 --check-source --warn-only${RESET}`;
+  }
+  return line;
 }
 
 export function formatFindingsReport({

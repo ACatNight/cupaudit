@@ -253,7 +253,7 @@ function normalizeJsLiteral(raw) {
 
 function findJsTrivialAssertionSites(rawSource, code) {
   const sites = [];
-  const lit = String.raw`(?:true|false|null|undefined|-?\d+(?:\.\d+)?|" *"|' *')`;
+  const lit = String.raw`(?:true|false|null|undefined|-?\d+(?:\.\d+)?|" *"|' *'|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)`;
   const eqRe = new RegExp(
     String.raw`\bexpect\s*\(\s*(${lit})\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual)\s*\(\s*(${lit})\s*\)`,
     "g",

@@ -248,6 +248,7 @@ export function printCheckOutput({
           sourceCount: sourceFiles.length,
           activeBrief,
           elapsedMs,
+          mode: opts.mode,
           stream: process.stdout,
         })
       );

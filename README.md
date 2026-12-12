@@ -6,12 +6,14 @@
   <img src="./assets/cupaudit-logo-caramel.svg" alt="cupaudit logo" width="240" />
 </picture>
 
-<h3>Zero-dependency AI coding guardrail for Claude Code, OpenAI Codex, Git hooks, and CI.</h3>
+<h3>AI coding agents silently weaken tests. Linters don't catch it. <code>cupaudit</code> does.</h3>
 
 <p>
-  Catch coding agents silently adding <code>.skip</code>, dropping assertions, self-mocking tests,
-  suppressing linters, or leaking secrets — <em>before</em> a "green" build hits production.
+  Zero-dependency Git-diff guardrail for Claude Code, OpenAI Codex, Cursor, Git hooks, and CI — catches newly added
+  <code>.skip</code>, dropped assertions, trivial tautologies, swallowed errors, and leaked secrets in ~200 ms.
 </p>
+
+<pre><code>npx cupaudit --check-source --warn-only</code></pre>
 
 <p>
   <a href="https://www.npmjs.com/package/cupaudit"><img src="https://img.shields.io/npm/v/cupaudit?style=for-the-badge&logo=npm&logoColor=white&color=D4955E" alt="npm version" /></a>
@@ -36,6 +38,25 @@
 </div>
 
 ---
+
+## GitHub Action (2-Line CI)
+
+Add `cupaudit` to any Pull Request workflow so local `--no-verify` bypasses never slip into `main`:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- uses: ACatNight/cupaudit@v1
+```
+
+## False Positive?
+
+Real repositories are messy. If `cupaudit` flags legitimate code:
+
+- **Skip one line** with a documented reason: `// cupaudit:ignore-next-line SILENT_ERROR_SWALLOWED -- intentional fallback`
+- **Skip directories or globs** by adding them to a `.cupauditignore` file at your repo root (e.g. `generated/`, `vendor/`, `*.snap.js`).
+- **Report it**: [Open a False Positive issue](https://github.com/ACatNight/cupaudit/issues/new/choose) — every real-world edge case becomes a permanent regression test.
 
 ## Why `cupaudit`?
 

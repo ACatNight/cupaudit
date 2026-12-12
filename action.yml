@@ -1,0 +1,66 @@
+name: "cupaudit — AI Coding Guardrail"
+description: "Zero-dependency Git-diff guardrail catching silent .skip, dropped assertions, swallowed errors, secrets, and governance bypasses."
+author: "CatNight A"
+branding:
+  icon: "shield"
+  color: "orange"
+
+inputs:
+  base:
+    description: "Base git ref to diff against (defaults to PR base branch or HEAD~1)"
+    required: false
+    default: ""
+  check-source:
+    description: "Also audit source code, configs, and dependency manifests"
+    required: false
+    default: "true"
+  audit-governance:
+    description: "Block unauthorized edits to .cupauditrc, hooks, or workflows"
+    required: false
+    default: "true"
+  warn-only:
+    description: "Report findings without failing the workflow"
+    required: false
+    default: "false"
+  sarif:
+    description: "Optional file path to write OASIS SARIF 2.1.0 output"
+    required: false
+    default: ""
+  node-version:
+    description: "Node.js version to use (>=18)"
+    required: false
+    default: "20"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+    - name: Run cupaudit
+      shell: bash
+      env:
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_CHECK_SOURCE: ${{ inputs.check-source }}
+        INPUT_AUDIT_GOVERNANCE: ${{ inputs.audit-governance }}
+        INPUT_WARN_ONLY: ${{ inputs.warn-only }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        PR_BASE_REF: ${{ github.base_ref }}
+      run: |
+        ARGS=()
+        if [ -n "$INPUT_BASE" ]; then
+          ARGS+=(--base "$INPUT_BASE")
+        elif [ -n "$PR_BASE_REF" ]; then
+          ARGS+=(--base "origin/$PR_BASE_REF")
+        else
+          ARGS+=(--base "HEAD~1")
+        fi
+        [ "$INPUT_CHECK_SOURCE" = "true" ] && ARGS+=(--check-source)
+        [ "$INPUT_AUDIT_GOVERNANCE" = "true" ] && ARGS+=(--audit-governance)
+        [ "$INPUT_WARN_ONLY" = "true" ] && ARGS+=(--warn-only)
+        if [ -n "$INPUT_SARIF" ]; then
+          node "${{ github.action_path }}/bin/cupaudit.mjs" "${ARGS[@]}" --sarif > "$INPUT_SARIF"
+        else
+          node "${{ github.action_path }}/bin/cupaudit.mjs" "${ARGS[@]}"
+        fi
