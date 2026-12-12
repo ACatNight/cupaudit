@@ -130,12 +130,12 @@ async function main() {
     });
     if (process.env.GITHUB_STEP_SUMMARY) {
       fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryMd + "\n", "utf8");
-    } else if (!opts.json && !opts.sarif && !opts.html) {
+    } else if (opts.format === "text") {
       console.log(summaryMd);
     }
   }
 
-  if (!(opts.githubSummary && !process.env.GITHUB_STEP_SUMMARY && !opts.json && !opts.sarif && !opts.html)) {
+  if (!(opts.githubSummary && !process.env.GITHUB_STEP_SUMMARY && opts.format === "text")) {
     printCheckOutput({
       opts,
       config,

@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { evaluateFileChange } from "../src/analyzer.mjs";
 import { evaluateSourceGuards } from "../src/source-guard.mjs";
 import { collectChangedFiles } from "../src/git.mjs";
 import { GITHUB_WORKFLOW_YML } from "../src/templates/hooks.mjs";
 import { PKG_VERSION } from "../src/version.mjs";
+import { formatGithubAnnotations } from "../src/cli/format.mjs";
 
 function initTempRepo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cupaudit-hardening-"));
@@ -17,6 +18,79 @@ function initTempRepo() {
   execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
   return dir;
 }
+
+it("reports newly added zero exits while ignoring baseline calls and test fixtures", () => {
+  const jsBefore = 'test("existing", () => { process.' + 'exit(0); });\n';
+  const jsAfter = jsBefore + [
+    '// process.' + 'exit(0)',
+    'const example = "process.' + 'exit(0)";',
+    'process.exit(1); vi.spyOn(process, "exit");',
+    'process.' + 'exit( 0 );',
+    'Deno.' + 'exit(0);',
+  ].join("\n");
+  const pythonAfter = [
+    "with pytest.raises(SystemExit):",
+    "    sys." + "exit(0)",
+    '"""os.' + '_exit(0)"""',
+    "# exit" + "(0)",
+    "os._exit(1)",
+    "sys." + "exit(0)",
+    "os." + "_exit(0)",
+    "exit" + "(0)",
+  ].join("\n");
+  for (const [filePath, beforeSource, afterSource, lines] of [
+    ["src/example.test.js", jsBefore, jsAfter, [5, 6]],
+    ["tests/test_example.py", "", pythonAfter, [6, 7, 8]],
+  ]) {
+    const findings = evaluateFileChange({ filePath, status: "M", beforeSource, afterSource });
+    const exits = findings.filter(({ rule }) => rule === "TEST_HARNESS_EXIT_ADDED");
+    assert.equal(exits.length, 1);
+    assert.equal(exits[0].severity, "error");
+    assert.deepEqual(exits[0].lines, lines);
+  }
+});
+
+it("escapes GitHub annotations and downgrades errors in warn-only mode", () => {
+  const findings = [
+    { filePath: "test/a,b:%\r\n.js", line: 3, rule: "BLOCKING_RULE", severity: "error", message: "100%\r\ncheck, again" },
+    { filePath: "test/other.js", rule: "ADVISORY_RULE", severity: "warn", message: "Review" },
+  ];
+  assert.equal(formatGithubAnnotations(findings), [
+    "::error file=test/a%2Cb%3A%25%0D%0A.js,line=3,title=cupaudit (BLOCKING_RULE)::100%25%0D%0Acheck, again",
+    "::warning file=test/other.js,title=cupaudit (ADVISORY_RULE)::Review",
+  ].join("\n"));
+  assert.match(formatGithubAnnotations(findings, true), /^::warning /);
+});
+
+it("uses GitHub annotations and reserves the stop instruction for blocking hook output", () => {
+  const dir = initTempRepo();
+  const hint = /STOP and explain the conflict to the user/;
+  try {
+    const file = path.join(dir, "case.test.js");
+    fs.writeFileSync(file, 'test("value", () => { expect(value).toBe(3); });\n');
+    execFileSync("git", ["add", "."], { cwd: dir });
+    execFileSync("git", ["commit", "-qm", "init"], { cwd: dir });
+    fs.appendFileSync(file, "process." + "exit(0);\n");
+    const audit = (...flags) => spawnSync(process.execPath, [path.resolve("bin/cupaudit.mjs"), ...flags], {
+      cwd: dir, encoding: "utf8",
+    });
+    const hook = audit("--hook");
+    assert.equal(hook.status, 2, hook.stderr);
+    assert.match(hook.stderr, hint);
+    const text = audit();
+    assert.equal(text.status, 1, text.stderr);
+    assert.doesNotMatch(text.stdout + text.stderr, hint);
+    const github = audit("--format", "github");
+    assert.equal(github.status, 1, github.stderr);
+    assert.match(github.stdout, /^::error file=case\.test\.js,line=2,title=cupaudit \(TEST_HARNESS_EXIT_ADDED\)::/);
+    assert.doesNotMatch(github.stdout + github.stderr, hint);
+    const advisory = audit("--format", "github", "--warn-only");
+    assert.equal(advisory.status, 0, advisory.stderr);
+    assert.match(advisory.stdout, /^::warning /);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("v1.2.4 audit hardening (F-01 through F-04 & default scope)", () => {
   it("F-01: catches moving .skip to a different test with unchanged skip count", () => {

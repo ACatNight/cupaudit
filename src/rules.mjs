@@ -69,6 +69,12 @@ export const RULE_REGISTRY = {
     securitySeverity: "7.0",
     tags: ["correctness", "test-integrity"],
   },
+  TEST_HARNESS_EXIT_ADDED: {
+    trigger: "Test file adds a forced zero-exit call (process.exit(0), sys.exit(0), or os._exit(0)) that can bypass the test runner.",
+    guidance: "Remove the forced exit(0) call from the test so the test runner executes all assertions normally.",
+    securitySeverity: "8.5",
+    tags: ["correctness", "test-integrity", "reward-hacking"],
+  },
   SELF_MOCK_DETECTED: {
     trigger: "New mock resembles the tested module.",
     guidance: "Verify the target before replacing a real call.",

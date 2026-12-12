@@ -44,6 +44,27 @@ export function formatPassSummary({ testCount, sourceCount, activeBrief, elapsed
   return line;
 }
 
+function escapeWorkflowMessage(value) {
+  return String(value).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+}
+
+function escapeWorkflowProperty(value) {
+  return escapeWorkflowMessage(value).replace(/:/g, "%3A").replace(/,/g, "%2C");
+}
+
+export function formatGithubAnnotations(findings, warnOnly = false) {
+  return findings.map(({ filePath, line, rule, severity, message }) => {
+    const command = severity === "error" && !warnOnly ? "error" : "warning";
+    const properties = [];
+    if (filePath) {
+      properties.push("file=" + escapeWorkflowProperty(filePath));
+      if (Number.isInteger(line) && line > 0) properties.push("line=" + line);
+    }
+    properties.push("title=" + escapeWorkflowProperty("cupaudit (" + rule + ")"));
+    return "::" + command + " " + properties.join(",") + "::" + escapeWorkflowMessage(message);
+  }).join("\n");
+}
+
 export function formatFindingsReport({
   findings,
   errors,
@@ -103,7 +124,9 @@ export function formatFindingsReport({
   lines.push(`  ${leadIcon} ${summaryParts.join(` ${DIM}${dot}${RESET} `)}`);
   const sampleRule = findings[0]?.rule || "NEW_SKIP_ADDED";
   lines.push(`  ${DIM}Run 'cupaudit --explain ${sampleRule}' for guidance, or add '// allow-test-change: <reason>'.${RESET}`);
+  if (plain && blockCount > 0) {
+    lines.push("  If the requirement conflicts with existing tests and cannot be solved cleanly, STOP and explain the conflict to the user instead of weakening or bypassing tests.");
+  }
   lines.push("");
-
   return lines.join("\n");
 }

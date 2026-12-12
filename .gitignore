@@ -4,6 +4,7 @@ Thumbs.db
 .vscode/
 .idea/
 node_modules/
+/bench-out/
 npm-debug.log*
 *.tgz
 *.log

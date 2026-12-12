@@ -290,6 +290,21 @@ function findPyTrivialAssertionSites(rawSource, code) {
   return sites;
 }
 
+function findPyZeroExitSites(code) {
+  let raisesIndent = Infinity;
+  const outsideRaises = code.split(/\r?\n/).map((line) => {
+    if (!line.trim()) return line;
+    const indent = line.match(/^[ \t]*/)[0].replace(/\t/g, "        ").length;
+    if (indent > raisesIndent) return ";";
+    raisesIndent = /^\s*with\s+pytest\.raises\(\s*SystemExit\b/.test(line) ? indent : Infinity;
+    return raisesIndent === indent ? ";" : line;
+  }).join("\n");
+  return Array.from(outsideRaises.matchAll(/(?<![\w.])(?:sys\s*\.\s*exit|os\s*\.\s*_exit|exit)\s*\(\s*0\s*\)/g), (match) => ({
+    signature: match[0].replace(/\s+/g, ""),
+    line: lineAt(outsideRaises, match.index),
+  }));
+}
+
 export function extractPythonSnapshot(rawSource, filePath = "") {
   if (!rawSource) {
     return {
@@ -354,6 +369,7 @@ export function extractPythonSnapshot(rawSource, filePath = "") {
     skipSites,
     qaSuppressionSites: findPyQaSuppressionSites(filteredRaw),
     trivialAssertionSites: findPyTrivialAssertionSites(filteredRaw, code),
+    zeroExitSites: findPyZeroExitSites(code),
     qaSuppressions: countPyQaSuppressions(filteredRaw),
     testCases,
     testCaseLines,

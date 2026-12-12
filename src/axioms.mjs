@@ -24,6 +24,7 @@ export const AXIOMS = [
       "When an agent optimizes for exit code 0 and can edit both implementation and tests, weakening or skipping assertions becomes the shortest path to a false green build.",
     rules: [
       "NEW_SKIP_ADDED",
+      "TEST_HARNESS_EXIT_ADDED",
       "NEW_ONLY_ADDED",
       "TEST_FILE_DELETED",
       "TESTS_REMOVED",

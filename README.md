@@ -109,6 +109,14 @@ Working diff: 2 test files, 2 source/manifest files.
 
 Requires **Node.js 18+** and **Git**. Zero third-party dependencies.
 
+Start with the Claude Code hooks:
+
+```bash
+npx cupaudit init --claude
+```
+
+When Claude Code adds a test skip, drops an assertion, or adds a blocking suppression such as `@ts-ignore`, the `PostToolUse` and `Stop` hooks return exit code `2` and send the findings back to Claude Code so it can fix the change.
+
 ```bash
 # 1. Audit uncommitted test & source regressions right now
 npx cupaudit --check-source
@@ -127,6 +135,7 @@ npx cupaudit init
 | Layer | Severity | Examples |
 | --- | :---: | --- |
 | **Test Regressions** | `BLOCK` | New `.skip` / `.only` / `xit`, dropped per-test assertions, empty test bodies, self-mocking (`vi.mock` / `jest.mock` / `@patch` on module under test) |
+| **Test Harness** | `BLOCK` | Newly added calls that force a test process to exit with code `0` |
 | **QA Suppressions** | `BLOCK` | Newly added `@ts-ignore`, `as any`, `eslint-disable`, `# noqa`, `# type: ignore`, `#[allow(warnings)]` |
 | **Secrets & Shell Safety** | `BLOCK` | Hardcoded API keys/tokens, `git commit --no-verify`, destructive shell commands |
 | **Governance & Anti-Bypass** | `BLOCK` | Unauthorized edits to `.cupauditrc`, agent hooks, or CI workflows (`--audit-governance`), plus newly added inline exemptions (`--strict-governance`) |

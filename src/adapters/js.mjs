@@ -354,6 +354,10 @@ export function extractJsSnapshot(rawSource, filePath = "") {
     skipSites,
     qaSuppressionSites: findJsQaSuppressionSites(filteredRaw, code, { allowDocumentedTsExpectError: /\.[cm]?tsx?$/i.test(filePath) }),
     trivialAssertionSites: findJsTrivialAssertionSites(filteredRaw, code),
+    zeroExitSites: Array.from(code.matchAll(/(?<![\w$.])(?:process|Deno)\s*\.\s*exit\s*\(\s*0\s*\)/g), (match) => ({
+      signature: match[0].replace(/\s+/g, ""),
+      line: lineAt(code, match.index),
+    })),
     qaSuppressions: findJsQaSuppressionSites(filteredRaw, code, { allowDocumentedTsExpectError: /\.[cm]?tsx?$/i.test(filePath) }).length,
     testCases,
     testCaseLines,

@@ -26,6 +26,10 @@ inputs:
     description: "Optional file path to write OASIS SARIF 2.1.0 output"
     required: false
     default: ""
+  annotations:
+    description: "Emit GitHub Actions annotations when no SARIF output path is set"
+    required: false
+    default: "true"
   node-version:
     description: "Node.js version to use (>=18)"
     required: false
@@ -46,6 +50,7 @@ runs:
         INPUT_AUDIT_GOVERNANCE: ${{ inputs.audit-governance }}
         INPUT_WARN_ONLY: ${{ inputs.warn-only }}
         INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
         PR_BASE_REF: ${{ github.base_ref }}
       run: |
         ARGS=()
@@ -62,5 +67,8 @@ runs:
         if [ -n "$INPUT_SARIF" ]; then
           node "${{ github.action_path }}/bin/cupaudit.mjs" "${ARGS[@]}" --sarif > "$INPUT_SARIF"
         else
+          if [ "$INPUT_ANNOTATIONS" = "true" ]; then
+            ARGS+=(--format github)
+          fi
           node "${{ github.action_path }}/bin/cupaudit.mjs" "${ARGS[@]}"
         fi

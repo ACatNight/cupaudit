@@ -46,6 +46,17 @@ export function evaluateFileChange({ filePath, status, beforeSource, afterSource
 
   if (after.hasFileIgnore) return findings;
   findings.push(...evaluateSecretGuard({ filePath, beforeSource, afterSource }));
+  const zeroExitLines = [...new Set(diffSites(before.zeroExitSites, after.zeroExitSites).map(({ line }) => line))];
+  if (zeroExitLines.length > 0) {
+    findings.push({
+      rule: "TEST_HARNESS_EXIT_ADDED",
+      severity: "error",
+      filePath,
+      line: zeroExitLines[0],
+      lines: zeroExitLines,
+      message: "New forced zero-exit call can stop the test runner before all assertions run.",
+    });
+  }
 
   // Rule 1: New .skip / xfail / .only (identity-aware diff so moving skip to another test is caught)
   const addedSkipSites = before.skipSites && after.skipSites

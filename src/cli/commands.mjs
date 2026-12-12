@@ -6,7 +6,7 @@ import { doctor } from "../doctor.mjs";
 import { theme } from "../theme.mjs";
 import { formatSarif } from "../sarif.mjs";
 import { formatHtmlReport } from "../reporters/html.mjs";
-import { formatDoctorReport, formatFindingsReport, formatPassSummary } from "./format.mjs";
+import { formatDoctorReport, formatFindingsReport, formatGithubAnnotations, formatPassSummary } from "./format.mjs";
 import {
   scanRepositoryExemptions,
   verifyExemptionLedger,
@@ -240,6 +240,8 @@ export function printCheckOutput({
         2
       )
     );
+  } else if (opts.format === "github") {
+    if (allFindings.length > 0) console.log(formatGithubAnnotations(allFindings, opts.warnOnly));
   } else if (allFindings.length === 0) {
     if (!opts.hookMode) {
       console.log(
@@ -276,7 +278,7 @@ export function printCheckOutput({
     );
   }
 
-  if (!opts.json && !opts.sarif && !opts.html && !opts.hookMode && ignores.length > 0) {
+  if (opts.format === "text" && !opts.hookMode && ignores.length > 0) {
     const suppressed = ignores.reduce((total, ignore) => total + ignore.hits, 0);
     console.log("Scoped ignores: " + ignores.length + " directive(s), " + suppressed + " finding(s) suppressed. Use --json for reasons.");
   }

@@ -71,8 +71,8 @@ export function parseArgs(argv) {
       opts.githubSummary = true;
     } else if (arg === "--format" && argv[i + 1]) {
       const fmt = argv[++i].toLowerCase();
-      if (!["text", "json", "sarif", "html"].includes(fmt)) {
-        throw new Error("Unsupported --format value: " + fmt + ". Use text, json, sarif, or html.");
+      if (!["text", "json", "sarif", "html", "github"].includes(fmt)) {
+        throw new Error("Unsupported --format value: " + fmt + ". Use text, json, sarif, html, or github.");
       }
       opts.format = fmt;
       opts.json = fmt === "json";
@@ -171,7 +171,7 @@ Check Options (30-Second Rule):
   --sarif              Output OASIS SARIF 2.1.0 for GitHub Code Scanning / SIEMs (alias: --format sarif)
   --html [file]        Write standalone HTML audit report to <file> (or stdout if omitted)
   --github-summary     Output GitHub Actions Step Summary Markdown (auto-writes when GITHUB_STEP_SUMMARY is set)
-  --format <fmt>       Output format: text, json, sarif, or html
+  --format <fmt>       Output format: text, json, sarif, html, or github (Actions annotations)
   --explain RULE_ID    Explain a rule, how to address it, and its governing constraint
 
 Exemptions Options:
