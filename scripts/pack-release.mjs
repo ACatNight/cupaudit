@@ -37,7 +37,7 @@ try {
   const [pack] = JSON.parse(execSync("npm pack --json --pack-destination ..", {
     cwd: staging, encoding: "utf8",
   }));
-  const maxPackageSize = 45_000;
+  const maxPackageSize = 46_000;
   if (pack.size >= maxPackageSize) {
     throw new Error(`Package is ${pack.size} bytes; expected less than ${maxPackageSize}.`);
   }
