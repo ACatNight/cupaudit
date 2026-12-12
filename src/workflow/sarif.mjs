@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
-import { axiomForRule } from "./axioms.mjs";
-import { RULE_REGISTRY } from "./rules.mjs";
+import { axiomForRule } from "../optional/axioms.mjs";
+import { RULE_REGISTRY } from "../core/rules.mjs";
 import { PKG_VERSION } from "./version.mjs";
 
 function normalizeUri(filePath) {

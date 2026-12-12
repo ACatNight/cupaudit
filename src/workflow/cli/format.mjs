@@ -1,5 +1,5 @@
 import { theme } from "../theme.mjs";
-import { redactSecrets } from "../guards/code.mjs";
+import { redactSecrets } from "../../core/guards/code.mjs";
 
 function groupByFile(findings) {
   const groups = new Map();

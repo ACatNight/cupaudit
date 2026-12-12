@@ -6,7 +6,7 @@ const FALLBACK_VERSION = "1.2.9";
 function readPackageVersion() {
   try {
     return JSON.parse(
-      fs.readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")
+      fs.readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8")
     ).version;
   } catch {
     return FALLBACK_VERSION;

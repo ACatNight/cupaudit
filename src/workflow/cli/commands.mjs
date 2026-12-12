@@ -1,23 +1,23 @@
-import { repositoryRoot } from "../git.mjs";
-import { RULES } from "../rules.mjs";
-import { AXIOMS, axiomForRule } from "../axioms.mjs";
+import { repositoryRoot } from "../../core/git.mjs";
+import { RULES } from "../../core/rules.mjs";
+import { AXIOMS, axiomForRule } from "../../optional/axioms.mjs";
 import { runInit, runUninstall } from "../init.mjs";
 import { doctor } from "../doctor.mjs";
 import { theme } from "../theme.mjs";
 import { formatSarif } from "../sarif.mjs";
-import { formatHtmlReport } from "../reporters/html.mjs";
+import { formatHtmlReport } from "../../optional/reporters/html.mjs";
 import { formatDoctorReport, formatFindingsReport, formatGithubAnnotations, formatPassSummary } from "./format.mjs";
 import {
   scanRepositoryExemptions,
   verifyExemptionLedger,
   writeExemptionLedger,
-} from "../governance.mjs";
+} from "../../optional/governance.mjs";
 import {
   approveProtectedFile,
   clearBrief,
   runInteractiveBrief,
   saveBrief,
-} from "../brief.mjs";
+} from "../../optional/brief.mjs";
 import { PKG_VERSION } from "./args.mjs";
 
 const { YELLOW, GREEN, CYAN, DIM, BOLD, RESET, ok } = theme(process.stdout);

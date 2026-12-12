@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { tryRunGit } from "./git.mjs";
+import { tryRunGit } from "../core/git.mjs";
 import { fileURLToPath } from "node:url";
-import { loadActiveBrief } from "./brief.mjs";
+import { loadActiveBrief } from "../optional/brief.mjs";
 import { integrationStatus } from "./init.mjs";
 import { formatHookReceiptDetail, readHookReceipt } from "./hook-receipt.mjs";
 
@@ -12,7 +12,7 @@ export function doctor(cwd) {
   const version = git(["--version"]);
   const root = version && git(["rev-parse", "--show-toplevel"]);
   const project = root || cwd;
-  const entry = fileURLToPath(new URL("../bin/cupaudit.mjs", import.meta.url));
+  const entry = fileURLToPath(new URL("../../bin/cupaudit.mjs", import.meta.url));
   let briefStatus;
   try {
     briefStatus = check("Active Brief", true, loadActiveBrief(project)?.task ?? "None");

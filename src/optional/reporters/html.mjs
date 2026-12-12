@@ -1,7 +1,7 @@
 import { axiomForRule } from "../axioms.mjs";
-import { redactSecrets } from "../guards/code.mjs";
-import { RULE_REGISTRY } from "../rules.mjs";
-import { PKG_VERSION } from "../version.mjs";
+import { redactSecrets } from "../../core/guards/code.mjs";
+import { RULE_REGISTRY } from "../../core/rules.mjs";
+import { PKG_VERSION } from "../../workflow/version.mjs";
 
 function escHtml(value) {
   return String(value ?? "")

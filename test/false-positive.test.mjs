@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateFileChange } from "../src/analyzer.mjs";
-import { evaluateSourceGuards } from "../src/source-guard.mjs";
+import { evaluateFileChange } from "../src/core/analyzer.mjs";
+import { evaluateSourceGuards } from "../src/core/source-guard.mjs";
 
 describe("false-positive regression suite", () => {
   it("ignores regex literals and division", () => assert.equal(evaluateSourceGuards({ filePath: "src/math.ts", beforeSource: 'const r = /"|\'|<|>/g; const x = a / b / c;', afterSource: 'const r = /"|\'|<|>/g; const x = a / b / c; export const y = 1;' }).length, 0));

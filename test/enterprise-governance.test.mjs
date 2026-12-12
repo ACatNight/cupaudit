@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { formatSarif } from "../src/sarif.mjs";
-import { AXIOMS, axiomForRule } from "../src/axioms.mjs";
-import { RULES } from "../src/rules.mjs";
+import { formatSarif } from "../src/workflow/sarif.mjs";
+import { AXIOMS, axiomForRule } from "../src/optional/axioms.mjs";
+import { RULES } from "../src/core/rules.mjs";
 import {
   evaluateGovernanceGuards,
   verifyExemptionLedger,
-} from "../src/governance.mjs";
+} from "../src/optional/governance.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/cupaudit.mjs", import.meta.url));
 

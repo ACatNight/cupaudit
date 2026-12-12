@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { collectChangedFiles, repositoryRoot } from "../src/git.mjs";
-import { formatHtmlReport } from "../src/reporters/html.mjs";
-import { formatGithubSummary } from "../src/reporters/github-summary.mjs";
-import { hasRustTests } from "../src/adapters/rust.mjs";
-import { evaluateFileChange } from "../src/analyzer.mjs";
-import { evaluateSourceGuards } from "../src/source-guard.mjs";
-import { applyRuleConfig, loadConfig } from "../src/config.mjs";
-import { applyIgnores, collectIgnores } from "../src/ignores.mjs";
-import { evaluateGovernanceGuards } from "../src/governance.mjs";
-import { evaluateBriefContract, loadActiveBrief } from "../src/brief.mjs";
-import { PKG_VERSION, parseArgs, printHelp } from "../src/cli/args.mjs";
-import { recordHookReceipt } from "../src/hook-receipt.mjs";
+import { collectChangedFiles, repositoryRoot } from "../src/core/git.mjs";
+import { formatHtmlReport } from "../src/optional/reporters/html.mjs";
+import { formatGithubSummary } from "../src/workflow/reporters/github-summary.mjs";
+import { hasRustTests } from "../src/core/adapters/rust.mjs";
+import { evaluateFileChange } from "../src/core/analyzer.mjs";
+import { evaluateSourceGuards } from "../src/core/source-guard.mjs";
+import { applyRuleConfig, loadConfig } from "../src/core/config.mjs";
+import { applyIgnores, collectIgnores } from "../src/core/ignores.mjs";
+import { evaluateGovernanceGuards } from "../src/optional/governance.mjs";
+import { evaluateBriefContract, loadActiveBrief } from "../src/optional/brief.mjs";
+import { PKG_VERSION, parseArgs, printHelp } from "../src/workflow/cli/args.mjs";
+import { recordHookReceipt } from "../src/workflow/hook-receipt.mjs";
 import {
   printCheckOutput,
   runAxiomsCommand,
@@ -21,14 +21,14 @@ import {
   runExemptionsCommand,
   runExplainCommand,
   runInitCommand,
-} from "../src/cli/commands.mjs";
+} from "../src/workflow/cli/commands.mjs";
 
 async function main() {
   const startedAt = Date.now();
   const opts = parseArgs(process.argv.slice(2));
 
   if (opts.help) {
-    printHelp();
+    printHelp({ all: Boolean(opts.helpAll || opts.initAll) });
     return;
   }
   const finish = (code) => {

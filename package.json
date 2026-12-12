@@ -49,6 +49,7 @@
   },
   "exports": {
     "./package.json": "./package.json",
-    "./analyzer": "./src/analyzer.mjs"
+    "./analyzer": "./src/core/analyzer.mjs",
+    "./core": "./src/core/analyzer.mjs"
   }
 }

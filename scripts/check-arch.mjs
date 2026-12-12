@@ -7,11 +7,11 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const MAX_LINES = 400;
 
 const PURE_DOMAIN_FILES = new Set([
-  "src/axioms.mjs",
-  "src/ignores.mjs",
-  "src/line-diff.mjs",
-  "src/rules.mjs",
-  "src/sarif.mjs",
+  "src/core/ignores.mjs",
+  "src/core/line-diff.mjs",
+  "src/core/rules.mjs",
+  "src/optional/axioms.mjs",
+  "src/workflow/sarif.mjs",
 ]);
 
 function walkMjs(dir) {
@@ -43,11 +43,24 @@ for (const abs of files) {
   const stripped = text.replace(/`(?:\\[\s\S]|[^`\\])*`/g, "``");
   const imports = [...stripped.matchAll(/^import\s+[\s\S]*?from\s+["']([^"']+)["'];?/gm)].map((m) => m[1]);
 
+  // 3-layer microkernel rule: src/core/ must never depend on src/workflow/ or src/optional/
+  if (rel.startsWith("src/core/")) {
+    for (const mod of imports) {
+      if (!mod.startsWith(".")) continue;
+      const target = path.relative(ROOT, path.resolve(path.dirname(abs), mod)).replace(/\\/g, "/");
+      if (target.startsWith("src/workflow/") || target.startsWith("src/optional/")) {
+        violations.push(`${rel}: core layer must not import from ${target}`);
+      }
+    }
+  }
+
   const isPureDomain =
     PURE_DOMAIN_FILES.has(rel) ||
-    rel.startsWith("src/adapters/") ||
-    rel.startsWith("src/guards/") ||
-    rel.startsWith("src/reporters/");
+    rel.startsWith("src/core/adapters/") ||
+    rel.startsWith("src/core/guards/") ||
+    rel.startsWith("src/core/shared/") ||
+    rel.startsWith("src/workflow/reporters/") ||
+    rel.startsWith("src/optional/reporters/");
 
   if (isPureDomain) {
     for (const mod of imports) {
@@ -57,13 +70,13 @@ for (const abs of files) {
     }
   }
 
-  if (rel.startsWith("src/") && rel !== "src/git.mjs" && rel !== "src/diff-guard.mjs") {
+  if (rel.startsWith("src/") && rel !== "src/core/git.mjs" && rel !== "src/workflow/diff-guard.mjs") {
     if (imports.includes("node:child_process")) {
-      violations.push(`${rel}: route Git calls through src/git.mjs instead of importing node:child_process`);
+      violations.push(`${rel}: route Git calls through src/core/git.mjs instead of importing node:child_process`);
     }
   }
 
-  if (rel === "src/git.mjs") {
+  if (rel === "src/core/git.mjs") {
     for (const mod of imports) {
       if (mod.includes("adapters/")) {
         violations.push(`${rel}: infrastructure layer must not import language adapter (${mod})`);
@@ -77,17 +90,16 @@ for (const abs of files) {
   }
 }
 
-
 // Verify Single Source of Truth rule registry & constraint mapping completeness
-const { RULE_REGISTRY } = await import("../src/rules.mjs");
-const { axiomForRule } = await import("../src/axioms.mjs");
+const { RULE_REGISTRY } = await import("../src/core/rules.mjs");
+const { axiomForRule } = await import("../src/optional/axioms.mjs");
 for (const [ruleId, meta] of Object.entries(RULE_REGISTRY)) {
   if (!meta.trigger || !meta.guidance || !meta.securitySeverity || !Array.isArray(meta.tags) || meta.tags.length === 0) {
-    violations.push(`src/rules.mjs: incomplete metadata for rule ${ruleId}`);
+    violations.push(`src/core/rules.mjs: incomplete metadata for rule ${ruleId}`);
   }
   const axiom = axiomForRule(ruleId);
   if (!axiom || !axiom.id) {
-    violations.push(`src/axioms.mjs: rule ${ruleId} is not mapped to any engineering constraint`);
+    violations.push(`src/optional/axioms.mjs: rule ${ruleId} is not mapped to any engineering constraint`);
   }
 }
 
@@ -95,5 +107,5 @@ if (violations.length > 0) {
   console.error("Architecture check failed:\n" + violations.map((v) => "  - " + v).join("\n"));
   process.exitCode = 1;
 } else {
-  console.log(`Architecture check passed (${files.length} files verified, max <= ${MAX_LINES} lines).`);
+  console.log(`Architecture check passed (${files.length} files verified, max <= ${MAX_LINES} lines, 3-layer core/workflow/optional clean).`);
 }

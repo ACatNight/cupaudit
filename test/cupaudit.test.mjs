@@ -5,10 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 
-import { evaluateFileChange } from "../src/analyzer.mjs";
-import { evaluateSourceGuards } from "../src/source-guard.mjs";
-import { applyIgnores, collectIgnores } from "../src/ignores.mjs";
-import { runInit } from "../src/init.mjs";
+import { evaluateFileChange } from "../src/core/analyzer.mjs";
+import { evaluateSourceGuards } from "../src/core/source-guard.mjs";
+import { applyIgnores, collectIgnores } from "../src/core/ignores.mjs";
+import { runInit } from "../src/workflow/init.mjs";
 
 const CLI_PATH = path.resolve(process.cwd(), "bin/cupaudit.mjs");
 

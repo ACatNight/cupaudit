@@ -183,3 +183,27 @@ test("hook execution receipt records PostToolUse/Stop outcomes and incomplete fa
   assert.equal(status.status, 0);
   assert.doesNotMatch(status.stdout, /cupaudit-last-hook\.json/);
 });
+
+test("CLI --help shows compact core view by default and reveals advanced options with --help --all", (t) => {
+  const { run } = fixture(t);
+  const compact = run(cli, "--help");
+  assert.equal(compact.status, 0);
+  assert.match(compact.stdout, /cupaudit init/);
+  assert.match(compact.stdout, /cupaudit doctor/);
+  assert.match(compact.stdout, /--help --all/);
+  assert.doesNotMatch(compact.stdout, /--write-ledger/);
+  assert.doesNotMatch(compact.stdout, /--strict-governance/);
+  assert.doesNotMatch(compact.stdout, /Brief Options/);
+
+  const full = run(cli, "--help", "--all");
+  assert.equal(full.status, 0);
+  assert.match(full.stdout, /Advanced & Team Commands/);
+  assert.match(full.stdout, /Brief Options/);
+  assert.match(full.stdout, /--write-ledger/);
+  assert.match(full.stdout, /--strict-governance/);
+  assert.match(full.stdout, /--sarif/);
+
+  const alias = run(cli, "--help-all");
+  assert.equal(alias.status, 0);
+  assert.equal(alias.stdout, full.stdout);
+});

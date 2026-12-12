@@ -5,10 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { theme } from "../src/theme.mjs";
-import { formatDoctorReport, formatFindingsReport, formatPassSummary } from "../src/cli/format.mjs";
-import { formatGithubSummary } from "../src/reporters/github-summary.mjs";
-import { formatHtmlReport } from "../src/reporters/html.mjs";
+import { theme } from "../src/workflow/theme.mjs";
+import { formatDoctorReport, formatFindingsReport, formatPassSummary } from "../src/workflow/cli/format.mjs";
+import { formatGithubSummary } from "../src/workflow/reporters/github-summary.mjs";
+import { formatHtmlReport } from "../src/optional/reporters/html.mjs";
 
 const PACKAGE_VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 

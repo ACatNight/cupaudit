@@ -9,6 +9,8 @@
 import path from "node:path";
 import { extractMatchSites, findJsDelimiter, lineAt } from "../line-diff.mjs";
 
+import { countMatches, filterWhitelistedLines, findQaSuppressionSites, isAllowCommentLine } from "../shared/text.mjs";
+const isJsAllowCommentLine = (line) => isAllowCommentLine(line, "//");
 import { stripJsCommentsAndStrings } from "./js-lexer.mjs";
 
 export { stripJsCommentsAndStrings };
@@ -32,47 +34,8 @@ const WEAK_MATCHERS = [
   "anything",
 ];
 
-function countMatches(text, regex) {
-  const m = text.match(regex);
-  return m ? m.length : 0;
-}
-
-function isJsAllowCommentLine(line) {
-  const idx = line.search(/\/\/\s*allow-test-change\b/i);
-  if (idx === -1) return false;
-  const before = line.slice(0, idx);
-  const singleQuotes = (before.match(/'/g) || []).length;
-  const doubleQuotes = (before.match(/"/g) || []).length;
-  const backticks = (before.match(/`/g) || []).length;
-  return singleQuotes % 2 === 0 && doubleQuotes % 2 === 0 && backticks % 2 === 0;
-}
-
-/**
- * Remove lines explicitly whitelisted via `// allow-test-change: <reason>`
- * (either inline or on the immediately preceding line).
- */
 export function filterJsWhitelistedLines(rawSource) {
-  const lines = rawSource.split(/\r?\n/);
-  const kept = [];
-  let skipNext = false;
-
-  for (const line of lines) {
-    if (isJsAllowCommentLine(line)) {
-      const codeBeforeComment = line.replace(/\/\/.*$/, "").trim();
-      if (codeBeforeComment.length === 0) {
-        skipNext = true;
-      }
-      kept.push("");
-      continue;
-    }
-    if (skipNext) {
-      skipNext = false;
-      kept.push("");
-      continue;
-    }
-    kept.push(line);
-  }
-  return kept.join("\n");
+  return filterWhitelistedLines(rawSource, "//");
 }
 
 function getModuleStem(filePath) {
@@ -112,12 +75,14 @@ export function findJsQaSuppressionSites(filteredRaw, strippedCode, { allowDocum
       if (SCOPED_ESLINT_LINE_RE.test(comment.trimEnd())) scopedLintLines.add(lineAt(filteredRaw, offset));
     });
   }
-  const commentSites = extractMatchSites(filteredRaw, filteredRaw, JS_QA_COMMENT_RE, { pairNextLine: true })
-    .filter((site) => !(allowDocumentedTsExpectError && /(?:\/\/|\/\*)\s*@ts-expect-error\s+\S/i.test(site.signature)))
-    .map((site) => (scopedLintLines.has(site.line) && [...site.signature.split(" -> ")[0].matchAll(JS_QA_COMMENT_RE)].length === 1 ? { ...site, severity: "warn" } : site));
-  const asAnySites = extractMatchSites(filteredRaw, strippedCode, /\bas\s+any\b/g)
-    .map((site) => (downgradeAsAny ? { ...site, severity: "warn" } : site));
-  return [...commentSites, ...asAnySites];
+  return findQaSuppressionSites(filteredRaw, strippedCode, {
+    commentRe: JS_QA_COMMENT_RE,
+    pairNextLine: true,
+    codeRe: /\bas\s+any\b/g,
+    filterComment: (site) => !(allowDocumentedTsExpectError && /(?:\/\/|\/\*)\s*@ts-expect-error\s+\S/i.test(site.signature)),
+    mapComment: (site) => (scopedLintLines.has(site.line) && [...site.signature.split(" -> ")[0].matchAll(JS_QA_COMMENT_RE)].length === 1 ? { ...site, severity: "warn" } : site),
+    mapCode: (site) => (downgradeAsAny ? { ...site, severity: "warn" } : site),
+  });
 }
 
 export function countJsQaSuppressions(filteredRaw, strippedCode) {

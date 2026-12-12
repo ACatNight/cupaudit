@@ -4,12 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { evaluateFileChange } from "../src/analyzer.mjs";
-import { evaluateSourceGuards } from "../src/source-guard.mjs";
-import { collectChangedFiles } from "../src/git.mjs";
-import { GITHUB_WORKFLOW_YML } from "../src/templates/hooks.mjs";
-import { PKG_VERSION } from "../src/version.mjs";
-import { formatGithubAnnotations } from "../src/cli/format.mjs";
+import { evaluateFileChange } from "../src/core/analyzer.mjs";
+import { evaluateSourceGuards } from "../src/core/source-guard.mjs";
+import { collectChangedFiles } from "../src/core/git.mjs";
+import { GITHUB_WORKFLOW_YML } from "../src/workflow/templates/hooks.mjs";
+import { PKG_VERSION } from "../src/workflow/version.mjs";
+import { formatGithubAnnotations } from "../src/workflow/cli/format.mjs";
 
 function initTempRepo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cupaudit-hardening-"));
@@ -714,7 +714,7 @@ python_files = test_smoke.py
     assert.match(preCommit, /pass_filenames:\s*false\b/);
 
     const pkgVersion = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8")).version;
-    const versionSrc = fs.readFileSync(path.resolve("src/version.mjs"), "utf8");
+    const versionSrc = fs.readFileSync(path.resolve("src/workflow/version.mjs"), "utf8");
     assert.equal(PKG_VERSION, pkgVersion);
     assert.match(versionSrc, new RegExp(`FALLBACK_VERSION\\s*=\\s*"${pkgVersion.replace(/\./g, "\\.")}"`));
   });

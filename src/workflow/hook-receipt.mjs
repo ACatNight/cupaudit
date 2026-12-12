@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { tryRunGit } from "./git.mjs";
+import { tryRunGit } from "../core/git.mjs";
 
 export const RECEIPT_FILENAME = "cupaudit-last-hook.json";
 

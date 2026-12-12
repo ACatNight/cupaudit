@@ -10,6 +10,7 @@ import {
 } from "../adapters/python.mjs";
 import { mask } from "../adapters/c-like.mjs";
 import { diffSites, findJsDelimiter, findNewlyAddedLines, lineAt } from "../line-diff.mjs";
+import { countMatches } from "../shared/text.mjs";
 
 const SECRET_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{20,}\b/g,
@@ -22,11 +23,6 @@ const SECRET_PATTERNS = [
 
 export function redactSecrets(text) {
   return SECRET_PATTERNS.reduce((result, pattern) => result.replace(pattern, "[REDACTED]"), text);
-}
-
-function countMatches(text, regex) {
-  const m = text.match(regex);
-  return m ? m.length : 0;
 }
 
 function findSecrets(rawSource) {

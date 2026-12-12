@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { evaluateFileChange } from "../src/analyzer.mjs";
+import { evaluateFileChange } from "../src/core/analyzer.mjs";
 
 const entry = new URL("../bin/cupaudit.mjs", import.meta.url);
 const cli = fileURLToPath(entry);

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { evaluateFileChange } from "../src/analyzer.mjs";
-import { evaluateSourceGuards } from "../src/source-guard.mjs";
-import { isTestOrSnapFile } from "../src/git.mjs";
+import { evaluateFileChange } from "../src/core/analyzer.mjs";
+import { evaluateSourceGuards } from "../src/core/source-guard.mjs";
+import { isTestOrSnapFile } from "../src/core/git.mjs";
 
 describe("OSS real-world benchmark hardening", () => {
   it("recognizes Vitest expectTypeOf and assertType (including nested generics)", () => {

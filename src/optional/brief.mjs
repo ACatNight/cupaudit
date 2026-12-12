@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import readline from "node:readline";
-import { isTestOrSnapFile, runGit } from "./git.mjs";
+import { isTestOrSnapFile, runGit } from "../core/git.mjs";
 
 const BRIEF_DIR = ".cupaudit";
 const BRIEF_JSON = "brief.json";

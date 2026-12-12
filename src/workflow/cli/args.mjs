@@ -34,6 +34,7 @@ export function parseArgs(argv) {
     briefClear: false,
     briefHasFlags: false,
     help: false,
+    helpAll: false,
   };
 
   let idx = 0;
@@ -123,6 +124,7 @@ export function parseArgs(argv) {
     } else if (arg === "--clear") {
       opts.briefClear = true;
     } else if (arg === "-h" || arg === "--help") opts.help = true;
+    else if (arg === "--help-all") { opts.help = true; opts.helpAll = true; }
     else if (opts.command === "brief" && !arg.startsWith("-") && !opts.briefTask) {
       opts.briefTask = arg;
     }
@@ -137,59 +139,73 @@ export function parseArgs(argv) {
   return opts;
 }
 
-export function printHelp() {
-  const { BRAND, BOLD, RESET } = theme(process.stdout);
-  console.log(`
-${BOLD}${BRAND}cupaudit${RESET} v${PKG_VERSION} — The 3-Minute Rule (before prompting) + 30-Second Rule (before merging) for Claude Code, OpenAI Codex, Git & CI.
+export function printHelp({ all = false } = {}) {
+  const { BRAND, BOLD, DIM, RESET } = theme(process.stdout);
+  const core = `
+${BOLD}${BRAND}cupaudit${RESET} v${PKG_VERSION} — Zero-dependency AI code guardrail for Git diffs, Claude Code, Codex & CI.
 
 Usage:
+  cupaudit [options]              Audit uncommitted Git diffs for test tampering & source regressions
+  cupaudit init [options]         Set up Claude Code (--claude), Codex (--codex), GitHub CI (--github) or --git-hook
+  cupaudit doctor [--json]        Verify environment, hooks config, and last hook execution receipt
+
+Common Options:
+  --staged                        Check staged changes (for Git pre-commit hooks)
+  --base <branch>                 Check branch diff against <branch>...HEAD (for PR / CI)
+  --check-source                  Also audit source & manifest diffs (suppressions, secrets, empty catch, new deps)
+  --warn-only                     Report findings without failing (alias: --no-fail)
+  --hook                          Hook mode: exit 2 on blocking errors, silent on pass
+  --json                          Output machine-readable JSON
+  --explain <RULE_ID>             Explain a rule, how to fix it, and its governing constraint
+  -h, --help                      Show this help (use --help --all for Brief, Governance, SARIF & HTML options)
+
+Quick Start:
+  npx cupaudit
+  npx cupaudit --base HEAD~10 --check-source --warn-only`;
+
+  if (!all) {
+    console.log(core + "\n");
+    return;
+  }
+
+  console.log(`${core}
+
+${BOLD}Advanced & Team Commands:${RESET}
   cupaudit brief "<task>" [opts]  3-Minute Rule: define boundaries & generate an AI-ready prompt + active contract
-  cupaudit [check] [options]      30-Second Rule: audit test, source, manifest & active 3-Minute Brief regressions (v${PKG_VERSION})
   cupaudit exemptions [options]   Inventory inline exemptions across the repo & manage tamper-evident audit ledger
   cupaudit axioms [--json]        Print the 7 core engineering constraints governing cupaudit rules
-  cupaudit doctor [--json]        Diagnose the current project
   cupaudit uninstall [options]    Remove generated integrations
-  cupaudit init [options]         Scaffold Claude Code + OpenAI Codex hooks & GitHub Actions
 
-Brief Options (3-Minute Rule):
-  --state <rule>       State ownership / concurrency invariant
-  --failure <rule>     Failure, timeout & button-unlock cleanup rule
-  --protect <list>     Lock repo-relative test files or protect named tests (comma-separated)
-  --forbid <list>      Forbidden file/folder path(s) AI must NOT edit (comma-separated)
-  --max-files <N>      Cap the number of changed files
-  --approve <file>     Refresh a reviewed test fingerprint (use --staged for index content)
-  --clear              Remove the active .cupaudit/brief.json contract
+${BOLD}Brief Options (3-Minute Rule):${RESET}
+  --state <rule>                  State ownership / concurrency invariant
+  --failure <rule>                Failure, timeout & button-unlock cleanup rule
+  --protect <list>                Lock repo-relative test files or protect named tests (comma-separated)
+  --forbid <list>                 Forbidden file/folder path(s) AI must NOT edit (comma-separated)
+  --max-files <N>                 Cap the number of changed files
+  --approve <file>                Refresh a reviewed test fingerprint (use --staged for index content)
+  --clear                         Remove the active .cupaudit/brief.json contract
 
-Check Options (30-Second Rule):
-  --staged             Check staged files (for git pre-commit hooks)
-  --base <branch>      Check branch diff against <branch>...HEAD (for PR / CI)
-  --check-source       Also check source & manifest diffs (QA suppressions, secrets, empty catch, finally unlock, new deps)
-  --audit-governance   Flag policy/hook config edits (BLOCK) & newly added inline exemptions (WARN)
-  --strict-governance  Same as --audit-governance, but escalate newly added inline exemptions to BLOCK
-  --hook               Exit with code 2 on errors & exit 0 on pass (silent when clean)
-  --hook-event <name>  Label the hook event in the execution receipt (e.g. PostToolUse, Stop)
-  --warn-only          Report findings without failing (alias: --no-fail)
-  --claude-hook        Alias for --hook
-  --json               Output machine-readable JSON, including scoped ignores
-  --sarif              Output OASIS SARIF 2.1.0 for GitHub Code Scanning / SIEMs (alias: --format sarif)
-  --html [file]        Write standalone HTML audit report to <file> (or stdout if omitted)
-  --github-summary     Output GitHub Actions Step Summary Markdown (auto-writes when GITHUB_STEP_SUMMARY is set)
-  --format <fmt>       Output format: text, json, sarif, html, or github (Actions annotations)
-  --explain RULE_ID    Explain a rule, how to address it, and its governing constraint
+${BOLD}Reporting, Governance & Hook Options:${RESET}
+  --audit-governance              Flag policy/hook config edits (BLOCK) & newly added inline exemptions (WARN)
+  --strict-governance             Same as --audit-governance, but escalate newly added inline exemptions to BLOCK
+  --sarif                         Output OASIS SARIF 2.1.0 for GitHub Code Scanning / SIEMs (alias: --format sarif)
+  --html [file]                   Write standalone HTML audit report to <file> (or stdout if omitted)
+  --github-summary                Output GitHub Actions Step Summary Markdown (auto-writes when GITHUB_STEP_SUMMARY is set)
+  --format <fmt>                  Output format: text, json, sarif, html, or github (Actions annotations)
+  --hook-event <name>             Label the hook event in the execution receipt (e.g. PostToolUse, Stop)
+  --claude-hook                   Alias for --hook
 
-Exemptions Options:
-  --blame              Include git blame author, commit & date for each inline exemption
-  --json               Output exemption inventory or ledger verification as JSON
-  --write-ledger       Append current exemptions to hash-chained .cupaudit/exemptions.jsonl
-  --verify-ledger      Verify SHA-256 hash chain integrity of .cupaudit/exemptions.jsonl
+${BOLD}Exemptions Options:${RESET}
+  --blame                         Include git blame author, commit & date for each inline exemption
+  --write-ledger                  Append current exemptions to hash-chained .cupaudit/exemptions.jsonl
+  --verify-ledger                 Verify SHA-256 hash chain integrity of .cupaudit/exemptions.jsonl
 
-Init Options:
-  --claude             Generate .claude/settings.json & shell safety hook
-  --codex              Generate .codex/hooks.json & shell safety hook (run /hooks in Codex to trust)
-  --github             Generate .github/workflows/cupaudit.yml
-  --cursor             Manage .cursor/rules/cupaudit.mdc
-  --git-hook           Manage the Git pre-commit hook
-  --all                Select all integrations
-  (init defaults to Claude, Codex and GitHub. Uninstall defaults to all.)
+${BOLD}All Init / Uninstall Targets:${RESET}
+  --claude                        Manage .claude/settings.json & shell safety hook
+  --codex                         Manage .codex/hooks.json & shell safety hook (run /hooks in Codex to trust)
+  --github                        Manage .github/workflows/cupaudit.yml
+  --cursor                        Manage .cursor/rules/cupaudit.mdc
+  --git-hook                      Manage the Git pre-commit hook
+  --all                           Select all integrations ${DIM}(init defaults to Claude, Codex & GitHub; uninstall defaults to all)${RESET}
 `);
 }

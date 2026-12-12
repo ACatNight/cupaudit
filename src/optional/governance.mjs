@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
-import { runGit } from "./git.mjs";
+import { runGit } from "../core/git.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { findNewlyAddedLines } from "./line-diff.mjs";
+import { findNewlyAddedLines } from "../core/line-diff.mjs";
 
 const PROTECTED_POLICY_PATTERNS = [
   /^\.cupauditrc(?:\.json)?$/i,
