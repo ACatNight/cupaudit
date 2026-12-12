@@ -83,7 +83,11 @@ test("doctor and targeted uninstall preserve custom hooks, configuration and mod
   const doctor = run(cli, "doctor", "--json");
   assert.equal(doctor.status, 0);
   const checks = JSON.parse(doctor.stdout);
-  assert.equal(checks.length, 7);
+  assert.equal(checks.length, 8);
+  const lastHook = checks.find(({ name }) => name === "Last hook run");
+  assert.equal(lastHook.ok, false);
+  assert.equal(lastHook.receipt, null);
+  assert.match(lastHook.detail, /No hook run recorded yet.*\/hooks/);
   assert.match(checks.find(({ name }) => name === ".codex/hooks.json").detail, /trust unverified/);
   const config = ".codex/hooks.json";
   const settings = JSON.parse(fs.readFileSync(path.join(cwd, config), "utf8"));
@@ -104,4 +108,78 @@ test("doctor and targeted uninstall preserve custom hooks, configuration and mod
   write(config, "{");
   assert.equal(run(cli, "init", "--codex").status, 1);
   assert.equal(fs.readFileSync(path.join(cwd, config), "utf8"), "{");
+});
+
+test("hook execution receipt records PostToolUse/Stop outcomes and incomplete failures for doctor", (t) => {
+  const { cwd, run, write } = fixture(t);
+  const initRes = run(cli, "init", "--codex");
+  assert.equal(initRes.status, 0);
+  assert.match(initRes.stdout, /Next steps for OpenAI Codex:/);
+  assert.match(initRes.stdout, /1\. Config ready:/);
+  assert.match(initRes.stdout, /\/hooks/);
+  assert.match(initRes.stdout, /npx cupaudit doctor/);
+  assert.match(initRes.stdout, /ACatNight\/cupaudit@v1/);
+
+  const installed = "node_modules/cupaudit/bin";
+  fs.mkdirSync(path.join(cwd, installed), { recursive: true });
+  const shim = installed + "/cupaudit.mjs";
+  write(shim, "import " + JSON.stringify(new URL("../bin/cupaudit.mjs", import.meta.url).href) + ";\n");
+
+  const getLastHook = () => {
+    const res = run(cli, "doctor", "--json");
+    assert.equal(res.status, 0);
+    return JSON.parse(res.stdout).find(({ name }) => name === "Last hook run");
+  };
+
+  // 1. Clean PostToolUse pass
+  assert.equal(run(".codex/hooks/cupaudit-diff-guard.mjs", "PostToolUse").status, 0);
+  let last = getLastHook();
+  assert.equal(last.ok, true);
+  assert.equal(last.receipt.agent, "codex");
+  assert.equal(last.receipt.event, "PostToolUse");
+  assert.equal(last.receipt.completed, true);
+  assert.equal(last.receipt.outcome, "passed");
+  assert.match(last.detail, /\[codex\] PostToolUse completed: passed/);
+
+  // 2. Advisory warning on PostToolUse
+  write("live.js", "try { save(); } catch {}\n");
+  assert.equal(run(".codex/hooks/cupaudit-diff-guard.mjs", "PostToolUse").status, 0);
+  last = getLastHook();
+  assert.equal(last.ok, true);
+  assert.equal(last.receipt.outcome, "warn");
+  assert.equal(last.receipt.warnings, 1);
+  assert.equal(last.receipt.errors, 0);
+
+  // 3. Blocking error on Stop
+  write(".cupauditrc", '{"rules":{"SILENT_ERROR_SWALLOWED":"error"}}');
+  assert.equal(run(".codex/hooks/cupaudit-diff-guard.mjs", "Stop").status, 2);
+  last = getLastHook();
+  assert.equal(last.ok, true);
+  assert.equal(last.receipt.event, "Stop");
+  assert.equal(last.receipt.completed, true);
+  assert.equal(last.receipt.outcome, "blocked");
+  assert.equal(last.receipt.errors, 1);
+  assert.match(last.detail, /\[codex\] Stop completed: blocked/);
+
+  // 4. Incomplete runner failure (fail-closed)
+  write(shim, "process.exit(17);\n");
+  assert.equal(run(".codex/hooks/cupaudit-diff-guard.mjs", "Stop").status, 2);
+  last = getLastHook();
+  assert.equal(last.ok, false);
+  assert.equal(last.receipt.completed, false);
+  assert.equal(last.receipt.outcome, "blocked");
+  assert.match(last.receipt.detail, /exit 17/);
+  assert.match(last.detail, /Stop incomplete: blocked \(exit 17\)/);
+
+  // 5. Direct CLI --hook --hook-event label
+  assert.equal(run(cli, "--hook", "--hook-event", "PostToolUse", "--warn-only", "--check-source").status, 0);
+  last = getLastHook();
+  assert.equal(last.ok, true);
+  assert.equal(last.receipt.event, "PostToolUse");
+  assert.equal(last.receipt.outcome, "warn");
+
+  // 6. Receipt lives inside .git and never dirties git status
+  const status = spawnSync("git", ["status", "--porcelain"], { cwd, encoding: "utf8" });
+  assert.equal(status.status, 0);
+  assert.doesNotMatch(status.stdout, /cupaudit-last-hook\.json/);
 });

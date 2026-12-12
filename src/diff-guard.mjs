@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 const PINNED_PKG = "cupaudit@1.2.5";
 const cwd = fileURLToPath(new URL("../../", import.meta.url));
 const [event, ...options] = process.argv.slice(2);
-const deadline = Date.now() + 24_000;
+const startedAt = Date.now();
+const deadline = startedAt + 24_000;
 const warnOnly = options.includes("--warn-only") || options.includes("--no-fail");
 const args = ["--hook", "--check-source"];
 if (warnOnly) args.push("--warn-only");
@@ -66,7 +67,32 @@ try {
 }
 if (!completed) {
   const detail = lastFailure || "cupaudit runner did not complete";
-  if (warnOnly || env.CUPAUDIT_FAIL_OPEN === "1") {
+  const failOpen = warnOnly || env.CUPAUDIT_FAIL_OPEN === "1";
+  try {
+    const gitPath = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-path", "cupaudit-last-hook.json"], {
+      cwd, encoding: "utf8", windowsHide: true, timeout: 3000,
+    });
+    const receiptPath = gitPath.status === 0 && gitPath.stdout.trim() ? gitPath.stdout.trim() : null;
+    if (receiptPath) {
+      fs.writeFileSync(receiptPath, JSON.stringify({
+        version: 1,
+        agent: env.CUPAUDIT_HOOK_AGENT || null,
+        event: env.CUPAUDIT_HOOK_EVENT,
+        completed: false,
+        outcome: failOpen ? "warn" : "blocked",
+        errors: 0,
+        warnings: 0,
+        checkedTestFiles: 0,
+        checkedSourceFiles: 0,
+        elapsedMs: Date.now() - startedAt,
+        detail,
+        timestamp: new Date().toISOString(),
+      }, null, 2) + "\n", "utf8");
+    }
+  } catch {
+    if (env.CUPAUDIT_DEBUG) console.error("[cupaudit] Failed to write incomplete hook receipt.");
+  }
+  if (failOpen) {
     process.stderr.write(`[cupaudit] Warning: audit runner failed (${detail}); continuing due to warn-only / CUPAUDIT_FAIL_OPEN=1.\n`);
   } else {
     process.stderr.write(`[cupaudit] Blocked (fail-closed): audit runner failed or timed out (${detail}). Set CUPAUDIT_FAIL_OPEN=1 to bypass.\n`);

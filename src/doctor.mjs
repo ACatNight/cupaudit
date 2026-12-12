@@ -4,9 +4,10 @@ import { tryRunGit } from "./git.mjs";
 import { fileURLToPath } from "node:url";
 import { loadActiveBrief } from "./brief.mjs";
 import { integrationStatus } from "./init.mjs";
+import { formatHookReceiptDetail, readHookReceipt } from "./hook-receipt.mjs";
 
 export function doctor(cwd) {
-  const check = (name, ok, detail) => ({ name, ok, detail });
+  const check = (name, ok, detail, extra) => (extra ? { name, ok, detail, ...extra } : { name, ok, detail });
   const git = (args) => tryRunGit(args, cwd, { timeout: 3000 });
   const version = git(["--version"]);
   const root = version && git(["rev-parse", "--show-toplevel"]);
@@ -18,11 +19,13 @@ export function doctor(cwd) {
   } catch (error) {
     briefStatus = check("Active Brief", false, error.message);
   }
+  const receipt = root ? readHookReceipt(project) : null;
   return [
     check("Node.js", Number(process.versions.node.split(".")[0]) >= 18, process.version),
     check("Git / repository", Boolean(root), root ? version + " in " + root : version ? "Outside a Git repository" : "Git unavailable"),
     check("cupaudit entry", fs.existsSync(entry), path.normalize(entry)),
     ...integrationStatus(project),
+    check("Last hook run", Boolean(receipt?.completed), formatHookReceiptDetail(receipt), { receipt }),
     briefStatus,
   ];
 }

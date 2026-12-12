@@ -21,6 +21,7 @@ export function parseArgs(argv) {
     verifyLedger: false,
     explain: null,
     hookMode: false,
+    hookEvent: null,
     checkSource: false,
     initClaude: false,
     initCodex: false,
@@ -92,6 +93,7 @@ export function parseArgs(argv) {
     } else if (arg === "--explain") {
       opts.explain = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : "";
     } else if (arg === "--hook" || arg === "--claude-hook") opts.hookMode = true;
+    else if (arg === "--hook-event" && argv[i + 1]) opts.hookEvent = argv[++i];
     else if (arg === "--warn-only" || arg === "--no-fail") opts.warnOnly = true;
     else if (arg === "--check-source") opts.checkSource = true;
     else if (arg === "--claude") opts.initClaude = true;
@@ -165,6 +167,7 @@ Check Options (30-Second Rule):
   --audit-governance   Flag policy/hook config edits (BLOCK) & newly added inline exemptions (WARN)
   --strict-governance  Same as --audit-governance, but escalate newly added inline exemptions to BLOCK
   --hook               Exit with code 2 on errors & exit 0 on pass (silent when clean)
+  --hook-event <name>  Label the hook event in the execution receipt (e.g. PostToolUse, Stop)
   --warn-only          Report findings without failing (alias: --no-fail)
   --claude-hook        Alias for --hook
   --json               Output machine-readable JSON, including scoped ignores

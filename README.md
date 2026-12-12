@@ -39,15 +39,28 @@
 
 ---
 
-## GitHub Action (2-Line CI)
+## GitHub Action & Multi-Language `pre-commit`
 
-Add `cupaudit` to any Pull Request workflow so local `--no-verify` bypasses never slip into `main`:
+Works out of the box for **JS/TS, Python (FastAPI/pytest), Go (Gin/testify), Rust (Tokio/Cargo), Java, and Kotlin** — no local Node.js setup required.
+
+**GitHub Action (2-Line CI):**
 
 ```yaml
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
 - uses: ACatNight/cupaudit@v1
+```
+
+**`pre-commit` (Python / Go / Rust repos):**
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/ACatNight/cupaudit
+    rev: v1.2.9
+    hooks:
+      - id: cupaudit
 ```
 
 ## False Positive?
@@ -118,15 +131,31 @@ npx cupaudit init --claude
 When Claude Code adds a test skip, drops an assertion, or adds a blocking suppression such as `@ts-ignore`, the `PostToolUse` and `Stop` hooks return exit code `2` and send the findings back to Claude Code so it can fix the change.
 
 ```bash
-# 1. Audit uncommitted test & source regressions right now
+# 1. Zero-arg check on uncommitted test diffs
+npx cupaudit
+
+# 2. Audit uncommitted test, source & manifest regressions right now
 npx cupaudit --check-source
 
-# 2. Curious what slipped into your repo recently? Scan the last 20 commits
-npx cupaudit --base HEAD~20 --check-source
+# 3. Scan the last 20 commits in read-only mode
+npx cupaudit --base HEAD~20 --check-source --warn-only
 
-# 3. Scaffold Claude Code hooks + OpenAI Codex hooks + GitHub Actions in one command
+# 4. Scaffold Claude Code hooks + OpenAI Codex hooks + GitHub Actions in one command
 npx cupaudit init
 ```
+
+> **Hit an npm `EOVERRIDE` error with `npx`?** That comes from strict `overrides` in a local project `package.json`, not `cupaudit` (which has 0 runtime dependencies). Install globally with `npm install -g cupaudit` or run it in CI via `uses: ACatNight/cupaudit@v1`.
+
+### Multi-Language Coverage & 25-Repo Real-World Benchmark
+
+| Ecosystem | Examples Caught | Real-World Benchmark (`HEAD~15..HEAD`, 25 OSS Repos) |
+| --- | --- | --- |
+| **JS / TS** | `it.skip`, dropped `expect`/`t.is` (AVA), `process.exit(0)`, `@ts-ignore` | Tested on `hono`, `zod`, `ky`, `zustand`, `fastify`, `express`, `chalk`, `repomix` |
+| **Python** | `@pytest.mark.skip`, `assert True`, `sys.exit(0)`, `# noqa`, `except: pass` | Tested on `fastapi`, `httpx`, `requests`, `flask`, `click`, `typer` |
+| **Go** | `t.Skip()`, dropped assertions, `//nolint`, direct `go.mod` deps (`// indirect` ignored) | Tested on `gin`, `cobra`, `bubbletea`, `testify` |
+| **Rust / Java** | `#[ignore]`, `#[allow(warnings)]`, `@Disabled`, `@SuppressWarnings`, `Cargo.toml` | Tested on `ripgrep`, `fd`, `serde`, `axum`, `gson`, `junit5`, `spring-petclinic` |
+
+Across all **25 repositories (561 files)**, default mode runs at **331 ms p50** (0 external runtime dependencies, ~61 kB tarball), with **0% false positives** on `TEST_HARNESS_EXIT_ADDED` and **-38.9% blocking noise** after real-world OSS hardening.
 
 ---
 

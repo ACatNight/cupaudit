@@ -181,7 +181,11 @@ export function runInitCommand(opts) {
   }
   if (opts.initCodex && !uninstall) {
     console.log(
-      `\n${YELLOW}Note for OpenAI Codex:${RESET} Run ${BOLD}/hooks${RESET} in Codex CLI (or Settings > Hooks in the desktop app) once to trust ${CYAN}.codex/hooks.json${RESET}.`
+      `\n${YELLOW}${BOLD}Next steps for OpenAI Codex:${RESET}\n` +
+      `  1. Config ready: ${CYAN}.codex/hooks.json${RESET} and guard scripts were written.\n` +
+      `  2. Trust once: Start ${BOLD}codex${RESET} in this Git repo, run ${BOLD}/hooks${RESET} (or Settings > Hooks), and approve cupaudit.\n` +
+      `  3. Verify run: Let Codex edit a file, then run ${BOLD}npx cupaudit doctor${RESET} to confirm ${CYAN}Last hook run${RESET} completed.\n` +
+      `  ${DIM}Team tip: Add ACatNight/cupaudit@v1 as a required PR check so teammates without local hooks still get pre-merge feedback.${RESET}`
     );
   }
   return 0;

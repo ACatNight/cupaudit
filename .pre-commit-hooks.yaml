@@ -1,0 +1,16 @@
+- id: cupaudit
+  name: cupaudit — AI Coding Guardrail
+  description: Zero-dependency Git-diff guardrail catching AI test tampering (.skip, dropped assertions, process.exit(0)) across JS/TS, Python, Go, Rust, Java, and Kotlin.
+  entry: cupaudit --staged
+  language: node
+  pass_filenames: false
+  always_run: true
+  stages: [pre-commit]
+- id: cupaudit-source
+  name: cupaudit (tests + source & manifest guards)
+  description: Audit staged test, source, and dependency manifest diffs for silent regressions, swallowed errors, and hardcoded secrets.
+  entry: cupaudit --staged --check-source
+  language: node
+  pass_filenames: false
+  always_run: true
+  stages: [pre-commit]

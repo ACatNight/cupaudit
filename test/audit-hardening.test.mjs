@@ -706,4 +706,16 @@ python_files = test_smoke.py
     });
     assert.equal(production.find((f) => f.rule === "QA_SUPPRESSION_ADDED")?.severity, "error");
   });
+
+  it("OSS-11: ships valid .pre-commit-hooks.yaml and keeps version fallback synced with package.json", () => {
+    const preCommit = fs.readFileSync(path.resolve(".pre-commit-hooks.yaml"), "utf8");
+    assert.match(preCommit, /id:\s*cupaudit\b/);
+    assert.match(preCommit, /language:\s*node\b/);
+    assert.match(preCommit, /pass_filenames:\s*false\b/);
+
+    const pkgVersion = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8")).version;
+    const versionSrc = fs.readFileSync(path.resolve("src/version.mjs"), "utf8");
+    assert.equal(PKG_VERSION, pkgVersion);
+    assert.match(versionSrc, new RegExp(`FALLBACK_VERSION\\s*=\\s*"${pkgVersion.replace(/\./g, "\\.")}"`));
+  });
 });
