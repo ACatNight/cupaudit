@@ -6,7 +6,16 @@ import { PKG_VERSION } from "./version.mjs";
 
 export { SHELL_GUARD_SCRIPT };
 
-const DIFF_GUARD = fs.readFileSync(new URL("./diff-guard.mjs", import.meta.url), "utf8").replace(/const PINNED_PKG = "cupaudit@[^"]+";/, `const PINNED_PKG = "cupaudit@${PKG_VERSION}";`);
+function readDiffGuard() {
+  try {
+    return fs.readFileSync(new URL("./diff-guard.mjs", import.meta.url), "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return fs.readFileSync(new URL("../src/diff-guard.mjs", import.meta.url), "utf8");
+  }
+}
+
+const DIFF_GUARD = readDiffGuard().replace(/const PINNED_PKG = "cupaudit@[^"]+";/, `const PINNED_PKG = "cupaudit@${PKG_VERSION}";`);
 const DESCRIPTIONS = {
   PreToolUse: "cupaudit checking shell safety",
   PostToolUse: "cupaudit scanning test & code diff",

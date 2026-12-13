@@ -58,7 +58,7 @@ Works out of the box for **JS/TS, Python (FastAPI/pytest), Go (Gin/testify), Rus
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/ACatNight/cupaudit
-    rev: v1.2.9
+    rev: v1.2.10
     hooks:
       - id: cupaudit
 ```

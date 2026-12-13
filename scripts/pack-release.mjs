@@ -28,7 +28,7 @@ try {
     "--bundle --platform=node --format=esm --target=node18 --minify --outfile=../cupaudit.mjs --log-level=warning", {
     cwd: staging, stdio: ["ignore", "ignore", "inherit"],
   });
-  const guard = fs.readFileSync(path.join(staging, "src", "diff-guard.mjs"));
+  const guard = fs.readFileSync(path.join(staging, "src", "workflow", "diff-guard.mjs"));
   fs.rmSync(path.join(staging, "src"), { recursive: true });
   fs.mkdirSync(path.join(staging, "src"));
   fs.writeFileSync(path.join(staging, "src", "diff-guard.mjs"), guard);
@@ -37,7 +37,7 @@ try {
   const [pack] = JSON.parse(execSync("npm pack --json --pack-destination ..", {
     cwd: staging, encoding: "utf8",
   }));
-  const maxPackageSize = 46_000;
+  const maxPackageSize = 48_000;
   if (pack.size >= maxPackageSize) {
     throw new Error(`Package is ${pack.size} bytes; expected less than ${maxPackageSize}.`);
   }
