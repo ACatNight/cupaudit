@@ -70,7 +70,7 @@ function findCLikeAssertionHelpers(code, language, assertions) {
   return helpers;
 }
 
-export function snapshot(source, language, { tests, assertions, headerAssertions, skips, suppressions }) {
+export function snapshot(source, language, { tests, assertions, headerAssertions, skips, skipSeverity, suppressions }) {
   const { code, comments } = mask(source, language);
   const testCases = Object.create(null);
   const testCaseLines = Object.create(null);
@@ -107,7 +107,7 @@ export function snapshot(source, language, { tests, assertions, headerAssertions
   const count = [...code.matchAll(assertions)].length + (headerAssertions ? [...code.matchAll(headerAssertions)].length : 0);
   return {
     language, testCases, testCaseLines, whitelistedTestCases, tests: Object.keys(testCases).length,
-    skipSites: extractMatchSites(source, code, skips, { pairNextLine: true }),
+    skipSites: extractMatchSites(source, code, skips, { pairNextLine: true, severity: skipSeverity?.(source, code) }),
     skips: [...code.matchAll(skips)].length, onlys: 0, assertions: count,
     strictMatchers: count, weakMatchers: 0, selfMocks: 0,
     qaSuppressions: suppressions(code, comments), whitelistCount: allowed.length,

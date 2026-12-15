@@ -108,7 +108,15 @@ async function main() {
     filePath: item.filePath,
     message: `File was not scanned: exceeds ${(item.maxBytes / (1024 * 1024)).toFixed(0)} MiB untracked file limit (${item.sizeBytes} bytes).`,
   }));
-  const configured = applyRuleConfig([...testFindings, ...sourceFindings, ...notScannedFindings, ...governance.exemptionFindings], config);
+  const uniqueFindings = new Map();
+  for (const finding of [...testFindings, ...sourceFindings, ...notScannedFindings, ...governance.exemptionFindings]) {
+    const key = JSON.stringify([finding.filePath, finding.rule, finding.line ?? null]);
+    const previous = uniqueFindings.get(key);
+    if (!previous || (previous.severity !== "error" && finding.severity === "error")) {
+      uniqueFindings.set(key, finding);
+    }
+  }
+  const configured = applyRuleConfig([...uniqueFindings.values()], config);
   const allFindings = applyIgnores(configured, ignores).concat(briefFindings, governance.policyFindings);
   const errors = allFindings.filter((f) => f.severity === "error");
   const warnings = allFindings.filter((f) => f.severity === "warn");

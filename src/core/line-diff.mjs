@@ -46,7 +46,7 @@ export function diffSites(beforeSites = [], afterSites = []) {
   return added;
 }
 
-export function extractMatchSites(rawSource, code, regex, { pairNextLine = false } = {}) {
+export function extractMatchSites(rawSource, code, regex, { pairNextLine = false, severity = null } = {}) {
   if (!rawSource || !code) return [];
   const rawLines = rawSource.split(/\r?\n/);
   const codeLines = code.split(/\r?\n/);
@@ -71,7 +71,8 @@ export function extractMatchSites(rawSource, code, regex, { pairNextLine = false
         signature = `${signature} -> ${nextTarget}`;
       }
     }
-    sites.push({ signature, line });
+    const siteSeverity = severity?.(match);
+    sites.push(siteSeverity ? { signature: `${siteSeverity}:${signature}`, line, severity: siteSeverity } : { signature, line });
   }
   return sites;
 }

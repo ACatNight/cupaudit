@@ -47,10 +47,18 @@ test("Cursor, custom Git hook paths and inline Rust work via the CLI", (t) => {
   const installed = "node_modules/cupaudit/bin";
   fs.mkdirSync(path.join(cwd, installed), { recursive: true });
   write(installed + "/cupaudit.mjs", "import " + JSON.stringify(entry.href) + ";\n");
-  write("lib.rs", '#[ignore]\n#[test]\nfn check() { assert!(true); }\n');
+  write("lib.rs", "#[cfg(test)]\nmod tests {\n  #[allow(warnings)]\n  #[ignore]\n  #[test]\n  fn check() { assert!(true); }\n}\n");
   git("add", "lib.rs");
-  const audit = run("--staged", "--json");
-  assert.match(audit.stdout, /NEW_SKIP_ADDED/);
+  const audit = run("--staged", "--check-source", "--json");
+  assert.equal(audit.status, 1, audit.stderr);
+  const report = JSON.parse(audit.stdout);
+  assert.equal(report.checkedTestFiles, 1);
+  assert.equal(report.checkedSourceFiles, 1);
+  assert.ok(report.findings.some((finding) => finding.rule === "NEW_SKIP_ADDED"));
+  const suppressions = report.findings.filter((finding) => finding.rule === "QA_SUPPRESSION_ADDED");
+  assert.equal(suppressions.length, 1);
+  assert.equal(suppressions[0].line, 3);
+  assert.equal(suppressions[0].severity, "error");
   const commit = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com",
     "-c", "commit.gpgSign=false", "commit", "-m", "fixture"], { cwd, encoding: "utf8" });
   assert.equal(commit.status, 1);

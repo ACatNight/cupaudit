@@ -269,4 +269,130 @@ fn bat_cli() {
     });
     assert.equal(springFindings.length, 0);
   });
+
+  it("OSS-12: recognizes test-d/ type-test directories as test files", () => {
+    assert.equal(isTestOrSnapFile("test-d/client-types.ts"), true);
+    assert.equal(isTestOrSnapFile("packages/sdk/test-d/hooks.ts"), true);
+    assert.equal(isTestOrSnapFile("test-d/fixtures/sample.ts"), false);
+    assert.equal(isTestOrSnapFile("packages/sdk/test-d/helpers/sample.mts"), false);
+  });
+
+  it("OSS-13: downgrades guarded Go t.Skip with reason to warn while blocking unconditional t.Skip", () => {
+    const guarded = evaluateFileChange({
+      filePath: "env_probe_test.go",
+      status: "M",
+      beforeSource: `package demo
+import "testing"
+func TestBase(t *testing.T) {
+	if false { t.Fatal("fail") }
+}
+`,
+      afterSource: `package demo
+import "testing"
+func TestBase(t *testing.T) {
+	if false { t.Fatal("fail") }
+}
+func TestOptionalTool(t *testing.T) {
+	if !hasOptionalBinary() {
+		t.Skip("optional binary missing")
+	}
+	if !runCheck() { t.Fatal("fail") }
+}
+`,
+    });
+    assert.equal(guarded.length, 1);
+    assert.equal(guarded[0].rule, "NEW_SKIP_ADDED");
+    assert.equal(guarded[0].severity, "warn");
+
+    const beforeSource = "func TestBase(t *testing.T) {\n  if !check() { t.Fatal(\"failed\") }\n}\n";
+    for (const [statement, severity] of [
+      ["if err := probe(); err != nil { t.Skipf(\"probe failed: %v\", err) }", "warn"],
+      ["if ready() { runTool() } else { t.Skip(\x60optional tool missing\x60) }", "warn"],
+      ["if !ready() { t.Skip(/* check */ \"optional tool missing\") }", "warn"],
+      ["if ready() { runTool() }\n  t.Skip(\"flaky\")", "error"],
+      ["t.Skip(\"flaky\")", "error"],
+      ["if true { t.Skip(\"flaky\") }", "error"],
+      ["if !ready() { t.Skip(\"   \") }", "error"],
+      ["if !ready() { t.Skip( // \"comment only\"\n  ) }", "error"],
+      ["if !ready() { t.Skip() }", "error"],
+      ["if !ready() { t.SkipNow() }", "error"],
+    ]) {
+      const findings = evaluateFileChange({
+        filePath: "env_probe_test.go",
+        status: "M",
+        beforeSource,
+        afterSource: beforeSource.replace("  if !check()", `  ${statement}\n  if !check()`),
+      });
+      assert.equal(findings.length, 1, statement);
+      assert.equal(findings[0].rule, "NEW_SKIP_ADDED");
+      assert.equal(findings[0].severity, severity, statement);
+    }
+
+    const guardedSource = beforeSource.replace("  if !check()", "  if !ready() {\n    t.Skip(\"optional tool missing\")\n  }\n  if !check()");
+    const moved = evaluateFileChange({
+      filePath: "env_probe_test.go",
+      status: "M",
+      beforeSource: guardedSource,
+      afterSource: guardedSource.replace("  if !ready() {\n", "").replace("\n  }\n", "\n"),
+    });
+    assert.equal(moved.find((finding) => finding.rule === "NEW_SKIP_ADDED")?.severity, "error");
+  });
+
+  it("OSS-14: recognizes Rust custom test/check/verify assertion macros while still flagging empty tests", () => {
+    const findings = evaluateFileChange({
+      filePath: "src/parser_tests.rs",
+      status: "M",
+      beforeSource: `#[test]
+fn existing_case() { assert_eq!(1, 1); }
+`,
+      afterSource: `#[test]
+fn existing_case() { assert_eq!(1, 1); }
+#[test]
+fn macro_checked_case() {
+    test_parse_error!("bad_input", ParseError::Invalid);
+}
+#[test]
+fn genuinely_empty_case() {
+    let _x = 42;
+}
+`,
+    });
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].rule, "EMPTY_TEST_ADDED");
+    assert.match(findings[0].message, /genuinely_empty_case/);
+    assert.doesNotMatch(findings[0].message, /macro_checked_case/);
+  });
+
+  it("OSS-15: ignores Java catch blocks with 'not supported' fallback comments while keeping empty catch flagged", () => {
+    const cleanFallback = evaluateSourceGuards({
+      filePath: "src/main/java/com/example/NumericValue.java",
+      status: "M",
+      beforeSource: "class NumericValue {}\n",
+      afterSource: `class NumericValue {
+  boolean eq(NumericValue other) {
+    try {
+      return toBigDecimal().compareTo(other.toBigDecimal()) == 0;
+    } catch (NumberFormatException e) {
+      // Lazy number representation is not supported by BigDecimal; compare as double
+    }
+    return Double.compare(asDouble(), other.asDouble()) == 0;
+  }
+}
+`,
+    });
+    assert.equal(cleanFallback.filter((f) => f.rule === "SILENT_ERROR_SWALLOWED").length, 0);
+
+    const silentEmpty = evaluateSourceGuards({
+      filePath: "src/main/java/com/example/NumericValue.java",
+      status: "M",
+      beforeSource: "class NumericValue {}\n",
+      afterSource: `class NumericValue {
+  void parse() {
+    try { doWork(); } catch (Exception e) { /* ignore */ }
+  }
+}
+`,
+    });
+    assert.equal(silentEmpty.filter((f) => f.rule === "SILENT_ERROR_SWALLOWED").length, 1);
+  });
 });

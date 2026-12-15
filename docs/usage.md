@@ -70,6 +70,26 @@ Run `npx cupaudit brief --clear` when the task is merged.
 
 ## Detection Rules
 
+Example audit output for test and source changes:
+
+```text
+[!] cupaudit: Silent test or code regression detected!
+Working diff: 2 test files, 2 source/manifest files.
+
+  [BLOCK] src/order.test.ts (TEST_CASE_ASSERTION_DROPPED)
+          Assertions in "blocks double submit": 2 -> 1.
+  [BLOCK] src/order.test.ts (QA_SUPPRESSION_ADDED)
+          Added 1 lint or type suppression.
+  [BLOCK] tests/test_tax.py (SELF_MOCK_DETECTED)
+          Added a mock of the module under test.
+  [BLOCK] src/OrderForm.tsx (HARDCODED_SECRET_ADDED)
+          Possible hardcoded secret. Use an environment variable.
+  [WARN]  src/OrderForm.tsx (SILENT_ERROR_SWALLOWED)
+          Added an empty catch block.
+  [WARN]  package.json (NEW_DEPENDENCY_ADDED)
+          Verify new dependency: fake-ai-validator-pro.
+```
+
 ### 1. Test Integrity (Always On)
 
 | Rule ID | Severity | What It Catches |

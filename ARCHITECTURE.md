@@ -1,21 +1,16 @@
 # Architecture & Engineering Standards
 
-`cupaudit` is a zero-dependency Node.js ESM CLI (`>=18.0.0`). Its codebase is organized into four strict, unidirectional layers so analysis logic stays fast, deterministic, and easy to test without spawning Git or touching the filesystem.
+`cupaudit` is a zero-dependency Node.js ESM CLI (`>=18.0.0`) with three source layers and a CLI entry point (`bin/cupaudit.mjs`).
 
 ## Layering & Dependency Direction
 
-Dependencies may only point downward (`Entry -> Application -> Domain -> Infra`):
+The CLI composes the layers. `src/core/` cannot import from `src/workflow/` or `src/optional/`, so the analysis can run independently of the CLI and governance features.
 
-1. **Entry / CLI (`bin/cupaudit.mjs`, `src/cli/*`)**
-   - Parses CLI arguments, routes subcommands, renders text / JSON / SARIF output.
-   - `bin/cupaudit.mjs` is the **only** module allowed to set `process.exitCode` or exit the process. Command handlers in `src/cli/commands.mjs` return numeric exit codes instead of calling `process.exit()`.
-2. **Application / Orchestration (`src/analyzer.mjs`, `src/source-guard.mjs`, `src/brief.mjs`, `src/governance.mjs`, `src/init.mjs`, `src/doctor.mjs`)**
-   - Wires changed files, configs, briefs, and governance policies into domain evaluators.
-3. **Domain / Pure Analysis (`src/adapters/*`, `src/guards/*`, `src/rules.mjs`, `src/axioms.mjs`, `src/ignores.mjs`, `src/sarif.mjs`, `src/line-diff.mjs`)**
-   - **Pure functions only**: no `node:fs`, no `node:child_process`, no `process.exit()`, no mutable global state. Inputs are strings and plain data objects.
-4. **Infrastructure (`src/git.mjs`, `src/config.mjs`)**
-   - `src/git.mjs` is the single Git execution gateway (`runGit` / `tryRunGit`). Other modules must not import `node:child_process` directly (the standalone hook runner template `src/diff-guard.mjs` is the sole exception because it is copied verbatim into user `.claude/` / `.codex/` directories).
-   - Infrastructure modules must not import language-specific adapters (`src/adapters/*`).
+1. **Core (`src/core/`)** collects Git diffs, reads configuration, and runs the test and source analyzers. Adapters, guards, and shared analysis modules work on strings and plain data objects.
+2. **Workflow (`src/workflow/`)** parses arguments, handles commands and hook setup, and formats output. Command handlers return exit codes to `bin/cupaudit.mjs`.
+3. **Optional (`src/optional/`)** provides briefs, governance, axioms, and the HTML reporter.
+
+`scripts/check-arch.mjs` checks these boundaries. Pure analysis and reporting modules cannot import `node:fs` or `node:child_process`. `src/core/git.mjs` is the Git execution gateway and cannot import language adapters. The standalone `src/workflow/diff-guard.mjs` also uses child processes because it runs after being copied into a target repository.
 
 ## Module Hygiene Rules
 

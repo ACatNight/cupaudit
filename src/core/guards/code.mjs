@@ -123,7 +123,7 @@ function evaluateSubmitLocks(filePath, beforeCode, afterCode) {
   return findings;
 }
 
-function hasIntentionalCatchComment(rawSource, index, length) {
+function hasIntentionalCatchComment(rawSource, index, length, jvmFallback) {
   if (!rawSource) return false;
   const slice = rawSource.slice(index, index + length);
   const open = slice.indexOf("{");
@@ -132,14 +132,16 @@ function hasIntentionalCatchComment(rawSource, index, length) {
   const inner = slice.slice(open + 1, close);
   const commentText = inner.replace(/\/\/|\/\*|\*\//g, " ").trim();
   const words = commentText.match(/[A-Za-z0-9_]+/g) || [];
-  return words.length >= 4 &&
-    /\b(?:fall\s*through|fallback|expected|intentional|optional|already|default|not\s+found|unsupported|unavailable|retry|continue|widening|benign|(?:can|may|might)\s+(?:throw|fail))\b/i.test(commentText);
+  return words.length >= 4 && (
+    /\b(?:fall\s*through|fallback|expected|intentional|optional|already|default|not\s+found|unsupported|unavailable|retry|continue|widening|benign|(?:can|may|might)\s+(?:throw|fail))\b/i.test(commentText) ||
+    (jvmFallback && /\b(?:not\s+supported|compare\s+as|handle\s+as)\b/i.test(commentText))
+  );
 }
 
-function findSwallowedErrors(code, pattern, rawSource = "") {
+function findSwallowedErrors(code, pattern, rawSource = "", { jvmFallback = false } = {}) {
   const results = [];
   for (const match of code.matchAll(pattern)) {
-    if (rawSource && hasIntentionalCatchComment(rawSource, match.index, match[0].length)) {
+    if (rawSource && hasIntentionalCatchComment(rawSource, match.index, match[0].length, jvmFallback)) {
       continue;
     }
     results.push({
@@ -296,8 +298,8 @@ export function evaluateCodeGuards({ filePath, beforeSource = "", afterSource = 
       });
     }
     const catchPattern = /\bcatch\s*\([^)]*\)\s*\{\s*\}/g;
-    const beforeCatch = findSwallowedErrors(beforeCode, catchPattern, beforeSource);
-    const afterCatch = findSwallowedErrors(afterCode, catchPattern, afterSource);
+    const beforeCatch = findSwallowedErrors(beforeCode, catchPattern, beforeSource, { jvmFallback: true });
+    const afterCatch = findSwallowedErrors(afterCode, catchPattern, afterSource, { jvmFallback: true });
     if (afterCatch.length > beforeCatch.length) {
       const lines = newMatchLines(beforeCatch, afterCatch);
       findings.push({
